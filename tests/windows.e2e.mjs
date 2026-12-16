@@ -650,8 +650,13 @@ try {
   await page.getByRole('tab', { name: 'Remote key' }).dragTo(page.getByRole('tab', { name: 'Password host', exact: true }));
   const orderedTabs = await page.getByRole('tab').allTextContents();
   assert.ok(orderedTabs.indexOf('Remote key') < orderedTabs.indexOf('Password host'));
+  await page.getByRole('tab', { name: 'Remote key', exact: true }).click();
+  await state(page, 'Connected');
+  const remoteSize = await page.locator('.terminal-size').textContent();
+  const remoteResizes = remote.metrics.resizes;
   await application.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1100, 720));
-  await until(() => remote.metrics.resizes > 0, 'Remote PTY did not resize');
+  await until(async () => (await page.locator('.terminal-size').textContent()) !== remoteSize, 'Remote xterm grid did not resize');
+  await until(() => remote.metrics.resizes > remoteResizes, 'Remote PTY did not resize');
 
   await page.getByRole('button', { name: 'Options for Password host' }).click();
   await openMenu(page, 'Edit connection');

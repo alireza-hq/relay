@@ -28,13 +28,21 @@ export const serial = z.strictObject({
 }).refine(value => value.stopBits === 1 || (value.dataBits === 5 ? value.stopBits === 1.5 : value.stopBits === 2),
   { path: ['stopBits'], message: 'Windows supports 1.5 stop bits with 5 data bits, or 2 stop bits with 6–8 data bits.' });
 const target = z.strictObject({
+  compatibility: z.discriminatedUnion('mode', [
+    z.strictObject({ mode: z.literal('config') }), z.strictObject({ mode: z.literal('modern') }), z.strictObject({ mode: z.literal('cisco') }),
+    z.strictObject({ mode: z.literal('custom'), kex: algorithmList().optional(), hostKey: algorithmList().optional(), mac: algorithmList().optional() }),
+  ]).optional(),
   deviceType: z.enum(deviceTypes).optional(), startupMode: z.enum(['none', 'posix']).optional(),
   name: line(120).transform(value => value.trim()), host, port,
-  username: z.string().trim().min(1).max(128).regex(/^[^\s\x00-\x1f\x7f@%]+$/, 'Enter a valid SSH username.'),
+  username: z.string().trim().max(128).regex(/^[^\s\x00-\x1f\x7f@%]*$/, 'Enter a valid SSH username.'),
   auth: z.enum(['agent', 'password', 'key', 'keyboard']), keyPath: line(2048),
   initialDirectory: line(4096), initialCommand: text(8192),
   timeout: integer(1, 120).nullable(), keepalive: integer(0, 3600).nullable(), keepaliveCount: integer(1, 20).nullable(),
 });
+function algorithmList() {
+  return z.string().trim().max(1024).regex(/^[+^-]?[a-z\d][a-z\d@._*?+-]*(?:,[a-z\d][a-z\d@._*?+-]*)*$/i,
+    'Enter an OpenSSH algorithm list with commas and an optional +, - or ^ prefix.');
+}
 function checkKeyPath(value: { auth: string; keyPath: string }, context: z.RefinementCtx) {
   if (value.auth === 'key' && (!/^(?:[a-z]:[\\/]|\\\\[a-z0-9][a-z0-9._-]*\\[^\\/]+)/i.test(value.keyPath)
     || /[\x00-\x1f"<>|*?]/.test(value.keyPath) || value.keyPath.slice(2).includes(':'))) {

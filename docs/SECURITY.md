@@ -14,6 +14,8 @@ The SQLite database stores password and private-key-passphrase blobs encrypted t
 
 Keyboard-interactive authentication is opt-in. The verified OpenSSH session receives typed answers from the terminal while connecting and controls whether prompts echo. Relay does not save or replay these answers. Device types do not change the OpenSSH cryptographic policy. Serial profiles store line settings without SSH credentials.
 
+Relay evaluates trusted local OpenSSH configuration with `ssh -G` and consumes the resolved hostname, username, and negotiation algorithms. OpenSSH can evaluate `Match exec` rules from local configuration during this step. Relay generates separate connection configurations that retain its host-key verification, authentication, and startup controls. The Legacy Cisco preset adds three SHA-1-era algorithms to OpenSSH’s defaults for the selected connection. Relay does not change the OpenSSH config file.
+
 ## Portable backups
 
 Format 1 uses AES-256-GCM (128-bit tag), a fresh 96-bit nonce and 128-bit salt, and scrypt with N=131072, r=8 and p=1. The authenticated header includes the format version, salt and nonce. The main process owns the file dialogs, derivation, encryption, decryption, schema validation and preview state. Exported credentials are opt-in. The destination encrypts imported credentials with its own DPAPI before committing the SQLite transaction. Preview results expose counts without exposing secret values. Parsed previews expire after five minutes. Backup files are limited to 8 MiB of configuration data. Imports validate the folder graph, pane tree, references and credential fields. Imported SSH key paths are restricted to local drive paths. Private key file contents and host-trust pins are excluded.

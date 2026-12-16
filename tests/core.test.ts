@@ -6,6 +6,8 @@ import { blankTarget, defaults } from '../src/shared/defaults';
 import { acceptsPrompt } from '../src/main/askpass';
 import { initialCommand, unknownHostPrompt } from '../src/main/ssh';
 import { sshExit } from '../src/main/ssh-errors';
+import { algorithmOverrides, readEffectiveConfig } from '../src/main/ssh-config';
+import { terminalFontStack } from '../src/shared/terminal-font';
 import { parseTerminalProfiles } from '../src/main/platform';
 import * as schema from '../src/main/schema';
 
@@ -111,6 +113,32 @@ test('initial SSH command preserves spaces and quotes in remote directories', ()
   assert.match(command ?? '', /^sh -c '/);
   assert.match(command ?? '', /printf ok/);
   assert.match(command ?? '', /\$HOME/);
+});
+
+test('SSH compatibility uses opt-in native overrides and rejects injected config directives', () => {
+  assert.deepEqual(algorithmOverrides(undefined), []);
+  assert.deepEqual(algorithmOverrides({ mode: 'modern' }), []);
+  assert.deepEqual(algorithmOverrides({ mode: 'cisco' }), [
+    '-o', 'KexAlgorithms=+diffie-hellman-group14-sha1', '-o', 'HostKeyAlgorithms=+ssh-rsa', '-o', 'MACs=+hmac-sha1',
+  ]);
+  assert.deepEqual(algorithmOverrides({ mode: 'custom', mac: '-hmac-sha*' }), ['-o', 'MACs=-hmac-sha*']);
+  const quick = {
+    id: '36ab97af-c958-4630-b523-1499c68a7502', cols: 80, rows: 24, test: false,
+    request: { kind: 'quick', target: { ...blankTarget, host: 'fixture', username: '', compatibility: { mode: 'custom', kex: '+diffie-hellman-group14-sha1' } } },
+  };
+  assert.ok(schema.start.safeParse(quick).success);
+  quick.request.target.compatibility.kex += '\nStrictHostKeyChecking no';
+  assert.equal(schema.start.safeParse(quick).success, false);
+  const output = readEffectiveConfig('hostname fixture\r\nuser example\r\nmacs hmac-sha2-256,hmac-sha1\r\n');
+  assert.equal(output.get('macs'), 'hmac-sha2-256,hmac-sha1');
+});
+
+test('Windows Terminal font faces remain individual ordered fallbacks', () => {
+  const stack = terminalFontStack('Cascadia Mono NF, Cascadia Code NF');
+  assert.ok(stack.startsWith('"Cascadia Mono NF", "Cascadia Code NF", "Relay Nerd Symbols"'));
+  assert.equal(stack.match(/Cascadia Mono NF/g)?.length, 1);
+  assert.ok(stack.endsWith('monospace'));
+  assert.ok(terminalFontStack('Custom Font').startsWith('"Custom Font", '));
 });
 
 test('only a native new-host fingerprint prompt for the intended endpoint can be approved', () => {

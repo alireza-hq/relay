@@ -8,6 +8,7 @@ import { fingerprint, type PublicKey, type RelayDatabase } from './database';
 import { RelayError } from './errors';
 import { home, openssh, runFile } from './platform';
 import { readSshLog, sshExit } from './ssh-errors';
+import { SshConfig } from './ssh-config';
 
 export const sshFile = join(openssh, 'ssh.exe');
 
@@ -43,10 +44,13 @@ function knownHostFiles(...paths: string[]) {
 
 export class SshManager {
   private pending = new Map<string, (approved: boolean) => void>();
+  private readonly config: SshConfig;
 
   constructor(private readonly db: RelayDatabase, private readonly directory: string,
     private readonly helper: string, private readonly trust: (event: TrustEvent) => void,
-    private readonly userKnownHosts = join(home, '.ssh', 'known_hosts')) {}
+    private readonly userKnownHosts = join(home, '.ssh', 'known_hosts'), fixtureConfig?: string) {
+    this.config = new SshConfig(sshFile, fixtureConfig);
+  }
 
   decide(id: string, approved: boolean) {
     this.pending.get(id)?.(approved);
@@ -71,7 +75,7 @@ export class SshManager {
     });
   }
 
-  private async discover(target: Target, timeout: number, working: string, interactive: boolean, signal: AbortSignal) {
+  private async discover(target: Target, algorithms: string[], timeout: number, working: string, interactive: boolean, signal: AbortSignal) {
     const stop = new AbortController();
     const probeSignal = AbortSignal.any([signal, stop.signal, AbortSignal.timeout((timeout + 125) * 1000)]);
     const candidateFile = join(working, 'discovered_hosts');
@@ -97,6 +101,7 @@ export class SshManager {
       await writeFile(candidateFile, '', { flag: 'wx' });
       await writeFile(configFile, [
         'Host *',
+        ...algorithms,
         knownHostFiles(candidateFile, this.userKnownHosts),
         '  GlobalKnownHostsFile none', '  StrictHostKeyChecking ' + (interactive ? 'ask' : 'yes'),
         '  FingerprintHash sha256', '  HashKnownHosts no', '  UpdateHostKeys no', '  CheckHostIP no', '  VerifyHostKeyDNS no',
@@ -135,11 +140,12 @@ export class SshManager {
     }
   }
 
-  async prepare(target: Target, secret: () => string | undefined, settings: Settings,
+  async prepare(profile: Target, secret: () => string | undefined, settings: Settings,
     options: { test: boolean; initial: boolean; interactiveTrust: boolean; signal: AbortSignal }) {
     if (!existsSync(sshFile)) {
       throw new RelayError('openssh_missing', 'Install the Windows OpenSSH Client optional feature.');
     }
+    const { target, algorithms } = await this.config.resolve(profile, options.signal);
     const timeout = target.timeout ?? settings.timeout;
     if (target.auth === 'key' && !existsSync(target.keyPath)) {
       throw new RelayError('private_key_missing', 'The selected private-key file could not be found.');
@@ -158,7 +164,7 @@ export class SshManager {
       const knownFile = join(working, 'known_hosts');
       const configFile = join(working, 'ssh_config');
       const key = this.db.hostKey(target.host, target.port)
-        ?? await this.discover(target, timeout, working, options.interactiveTrust, options.signal)
+        ?? await this.discover(target, algorithms, timeout, working, options.interactiveTrust, options.signal)
         ?? this.db.hostKey(target.host, target.port);
       options.signal.throwIfAborted();
       const keyboard = target.auth === 'keyboard';
@@ -170,6 +176,7 @@ export class SshManager {
       if (key) await writeFile(knownFile, hostKeyAlias + ' ' + key.type + ' ' + key.key + '\n', { flag: 'wx' });
       const config = [
         'Host *',
+        ...algorithms,
         ...(key ? ['  HostKeyAlias ' + hostKeyAlias, knownHostFiles(knownFile)] : [knownHostFiles(this.userKnownHosts)]),
         '  GlobalKnownHostsFile none',
         '  StrictHostKeyChecking yes',

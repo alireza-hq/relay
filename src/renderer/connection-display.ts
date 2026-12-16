@@ -4,7 +4,7 @@ import type { FolderColor, Profile } from '../shared/contracts';
 const icons = { server: Server, switch: Network, router: Router, firewall: Shield, other: CircleEllipsis };
 export const connectionIcon = (profile: Profile) => profile.serial ? Cable : icons[profile.deviceType ?? 'server'];
 export const connectionDetail = (profile: Profile) => profile.serial
-  ? profile.serial.path + ' · ' + profile.serial.baudRate + ' baud' : profile.username + '@' + profile.host;
+  ? profile.serial.path + ' · ' + profile.serial.baudRate + ' baud' : (profile.username ? profile.username + '@' : '') + profile.host;
 
 export const folderPalette: Record<FolderColor, string | undefined> = {
   default: undefined, blue: '#7aa2f7', green: '#9ece6a', yellow: '#e0af68', orange: '#ff9e64',

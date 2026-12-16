@@ -358,7 +358,7 @@ export function App() {
 
   return <div className="app">
     <header className="titlebar">
-      <span className="brand"><span className="brand-mark"><Terminal size={15} strokeWidth={2.2} /></span>Relay</span>
+      <span className="brand"><img className="brand-mark" src="./assets/relay.ico" alt="" draggable={false} />Relay</span>
       <IconButton className="title-action" label="Command palette" onClick={() => setPalette('commands')}><Command size={15} /></IconButton>
     </header>
     <div className="work-area">

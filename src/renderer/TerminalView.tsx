@@ -5,6 +5,7 @@ import { SearchAddon } from '@xterm/addon-search';
 import { ArrowDown, ArrowUp, Clipboard, Copy, Search, X } from 'lucide-react';
 import type { Settings, State } from '../shared/contracts';
 import { cleanClipboard, multipleLines } from '../shared/terminal-input';
+import { terminalFontStack, terminalSymbolFont } from '../shared/terminal-font';
 import { Confirm, IconButton, type MenuState, value } from './ui';
 
 export interface TerminalHandle {
@@ -27,7 +28,7 @@ export function TerminalView({ id, visible, focused, onFocus, settings, state, r
   const panel = useRef<HTMLDivElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
   const term = useRef<Terminal>(null);
-  const fit = useRef<FitAddon>(null);
+  const scheduleFit = useRef<() => void>(null);
   const addon = useRef<SearchAddon>(null);
   const current = useRef(settings);
   const shown = useRef(visible);
@@ -54,9 +55,10 @@ export function TerminalView({ id, visible, focused, onFocus, settings, state, r
     };
     colorNames.forEach((name, index) => { theme[name] = scheme.colors[index]; });
     terminal.options = {
-      theme, fontFamily: '"' + options.fontFamily.replace(/["\\]/g, '') + '", "Relay Nerd Symbols", "Cascadia Mono", Consolas, monospace',
+      theme, fontFamily: terminalFontStack(options.fontFamily),
       fontSize: options.fontSize, cursorStyle: options.cursor, cursorBlink: options.cursorBlink, scrollback: options.scrollback,
-      fontWeight: options.fontWeight, lineHeight: options.lineHeight, letterSpacing: options.letterSpacing,
+      fontWeight: options.fontWeight, fontWeightBold: Math.max(700, options.fontWeight),
+      lineHeight: options.lineHeight, letterSpacing: options.letterSpacing,
     };
   }
 
@@ -69,17 +71,33 @@ export function TerminalView({ id, visible, focused, onFocus, settings, state, r
     });
     const fitting = new FitAddon();
     const search = new SearchAddon();
-    term.current = terminal; fit.current = fitting; addon.current = search;
+    term.current = terminal; addon.current = search;
     renderOptions(terminal);
     terminal.loadAddon(fitting);
     terminal.loadAddon(search);
     terminal.open(element);
     let frame = 0;
-    const observer = new ResizeObserver(() => {
+    let active = true;
+    const refit = () => {
       if (!shown.current || frame) return;
       frame = requestAnimationFrame(() => { frame = 0; fitting.fit(); });
-    });
+    };
+    scheduleFit.current = refit;
+    const observer = new ResizeObserver(refit);
     observer.observe(element);
+    let scale = matchMedia('(resolution: ' + devicePixelRatio + 'dppx)');
+    const scaleChanged = () => {
+      scale.removeEventListener('change', scaleChanged);
+      scale = matchMedia('(resolution: ' + devicePixelRatio + 'dppx)');
+      scale.addEventListener('change', scaleChanged);
+      refit();
+    };
+    scale.addEventListener('change', scaleChanged);
+    void document.fonts.load('14px "' + terminalSymbolFont + '"', '\ue0b0').then(() => {
+      if (!active) return;
+      terminal.refresh(0, terminal.rows - 1);
+      refit();
+    }).catch(() => undefined);
     terminal.parser.registerOscHandler(8, () => true);
     terminal.parser.registerOscHandler(52, () => true);
     terminal.onResize(({ cols, rows }) => {
@@ -117,7 +135,7 @@ export function TerminalView({ id, visible, focused, onFocus, settings, state, r
     search.onDidChangeResults(({ resultIndex, resultCount }) => {
       setFound(resultCount ? (resultIndex + 1) + ' / ' + resultCount : '0 matches');
     });
-    fitting.fit();
+    if (shown.current) fitting.fit();
     register(id, {
       write: (data, done) => terminal.write(data, done), focus: () => terminal.focus(),
       snippet: (text, execute) => {
@@ -132,12 +150,21 @@ export function TerminalView({ id, visible, focused, onFocus, settings, state, r
       search: () => { setSearchOpen(true); searchField.current?.focus(); },
       dimensions: () => ({ cols: terminal.cols, rows: terminal.rows }),
     });
-    return () => { cancelAnimationFrame(frame); observer.disconnect(); register(id, null); term.current = null; terminal.dispose(); };
+    return () => {
+      active = false;
+      cancelAnimationFrame(frame);
+      observer.disconnect();
+      scale.removeEventListener('change', scaleChanged);
+      scheduleFit.current = null;
+      register(id, null);
+      term.current = null;
+      terminal.dispose();
+    };
   }, [id, register, onSize, error]);
 
   useEffect(() => {
     if (term.current) renderOptions(term.current);
-    if (visible) fit.current?.fit();
+    if (visible) scheduleFit.current?.();
   }, [settings.scheme, settings.fontFamily, settings.fontSize, settings.fontWeight, settings.lineHeight, settings.letterSpacing,
     settings.cursor, settings.cursorBlink, settings.scrollback, settings.opacity, visible]);
 

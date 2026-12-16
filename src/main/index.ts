@@ -27,6 +27,7 @@ let detected: DetectedShell[] = [];
 app.commandLine.appendSwitch('disable-background-networking');
 app.commandLine.appendSwitch('disable-component-update');
 app.commandLine.appendSwitch('disable-crash-reporter');
+app.setAppUserModelId('app.relay.desktop');
 protocol.registerSchemesAsPrivileged([{ scheme: 'relay', privileges: { standard: true, secure: true, supportFetchAPI: true } }]);
 const dirArgument = process.argv.find(arg => arg.startsWith('--relay-data-dir='));
 if (!app.isPackaged && dirArgument) app.setPath('userData', dirArgument.slice('--relay-data-dir='.length));
@@ -149,7 +150,9 @@ async function start() {
   guard = new PtyGuard(join(native, 'relay-pty-guard.exe'));
   const knownHostsArgument = !app.isPackaged
     ? process.argv.find(arg => arg.startsWith('--relay-known-hosts='))?.slice('--relay-known-hosts='.length) : undefined;
-  const ssh = new SshManager(db, join(data, 'ssh-runtime'), helper, request => send('ssh.approval', request), knownHostsArgument);
+  const configArgument = !app.isPackaged
+    ? process.argv.find(arg => arg.startsWith('--relay-ssh-config='))?.slice('--relay-ssh-config='.length) : undefined;
+  const ssh = new SshManager(db, join(data, 'ssh-runtime'), helper, request => send('ssh.approval', request), knownHostsArgument, configArgument);
   sessions = new Sessions(db, ssh, guard, id => detected.find(shell => shell.id === id), event => send('session.event', event));
   bind(db, sessions, ssh);
   detected = await detectShells();
@@ -160,7 +163,8 @@ async function start() {
   protocol.handle('relay', request => {
     const url = new URL(request.url);
     if (request.method !== 'GET' || url.host !== 'app' || url.username || url.password || url.search
-      || (url.pathname !== '/index.html' && !/^\/assets\/[a-z\d_.-]+\.(?:js|css|ttf)$/i.test(url.pathname))) {
+      || (url.pathname !== '/index.html' && url.pathname !== '/assets/relay.ico'
+        && !/^\/assets\/[a-z\d_.-]+\.(?:js|css|ttf)$/i.test(url.pathname))) {
       return new Response(null, { status: 404 });
     }
     return net.fetch(pathToFileURL(join(renderer, url.pathname.slice(1))).href);

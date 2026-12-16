@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.1.1 · 2026-12-16
+
+- Evaluate the user's OpenSSH host configuration and use the same negotiation options during fingerprint verification, connection tests, and terminal sessions.
+- Add per-connection OpenSSH defaults, Legacy Cisco, and custom compatibility settings. Strict host verification remains enabled.
+- Fix icon and input spacing in snippet search and the command palette. Respect ordered Windows Terminal font fallbacks and refresh terminal layout after font loading and display-scale changes. Use the same icon throughout Windows and Relay.
+
 ## 1.1.0 · 2026-12-16
 
 - Added persistent mixed ordering for connections and folders, drag insertion markers, hover-to-expand nesting, and alphabetical sorting.

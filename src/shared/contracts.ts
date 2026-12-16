@@ -1,4 +1,6 @@
 export type Auth = 'agent' | 'password' | 'key' | 'keyboard';
+export type SshCompatibility = { mode: 'config' | 'modern' | 'cisco' }
+  | { mode: 'custom'; kex?: string; hostKey?: string; mac?: string };
 export const deviceTypes = ['server', 'switch', 'router', 'firewall', 'other'] as const;
 export const folderColors = ['default', 'blue', 'green', 'yellow', 'orange', 'red', 'purple', 'cyan', 'gray'] as const;
 export type FolderColor = typeof folderColors[number];
@@ -46,6 +48,7 @@ export interface Settings {
 }
 
 export interface Target {
+  compatibility?: SshCompatibility;
   deviceType?: typeof deviceTypes[number];
   startupMode?: 'none' | 'posix';
   name: string;

@@ -1,7 +1,7 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { FolderOpen, FlaskConical, PlugZap, Save } from 'lucide-react';
 import { blankTarget } from '../shared/defaults';
-import { deviceTypes, type Folder, type Profile, type ProfileInput, type SerialSettings, type Target } from '../shared/contracts';
+import { deviceTypes, type Folder, type Profile, type ProfileInput, type SerialSettings, type SshCompatibility, type Target } from '../shared/contracts';
 import { message, Modal, value } from './ui';
 import { optionLabel } from './connection-display';
 
@@ -27,6 +27,8 @@ export function ConnectionForm({ editor, folders, onClose, save, connect, test, 
   const quick = editor.kind === 'quick';
   const [transport, setTransport] = useState(profile?.serial ? 'serial' : 'ssh');
   const [device, setDevice] = useState<Target['deviceType']>(source.deviceType);
+  const [compatibility, setCompatibility] = useState<SshCompatibility['mode']>(source.compatibility?.mode ?? 'config');
+  const custom = source.compatibility?.mode === 'custom' ? source.compatibility : undefined;
   const [startup, setStartup] = useState<Target['startupMode']>(source.startupMode ??
     (profile && !profile.serial && !profile.deviceType && (source.initialDirectory || source.initialCommand) ? 'posix' : undefined));
   const serial = transport === 'serial';
@@ -45,6 +47,8 @@ export function ConnectionForm({ editor, folders, onClose, save, connect, test, 
       flowControl: get('flowControl') as SerialSettings['flowControl'],
     } : undefined;
     const target: Target = {
+      compatibility: serial || compatibility === 'config' ? undefined : compatibility === 'custom'
+        ? { mode: 'custom', kex: get('kex') || undefined, hostKey: get('hostKey') || undefined, mac: get('mac') || undefined } : { mode: compatibility },
       deviceType: device, startupMode: serial ? undefined : startup,
       name: get('name').trim() || serialConfig?.path || '', host: serialConfig?.path ?? get('host'), port: serial ? 22 : Number(get('port')),
       username: serial ? 'serial' : get('username'), auth: serial ? 'agent' : auth, keyPath: serial ? '' : path,
@@ -94,7 +98,7 @@ export function ConnectionForm({ editor, folders, onClose, save, connect, test, 
           <label>Port<input name="port" type="number" defaultValue={source.port} min="1" max="65535" required /></label>
         </div>
         <div className="form-grid">
-          <label>Username<input name="username" required defaultValue={source.username} placeholder="username" autoComplete="off" maxLength={128} /></label>
+          <label>Username<input name="username" defaultValue={source.username} placeholder="OpenSSH default" autoComplete="off" maxLength={128} /></label>
           <label>Authentication<select value={auth} onChange={event => { setAuth(event.target.value as Target['auth']); setRemove(false); }}>
             <option value="agent">SSH agent</option><option value="password">Password</option><option value="key">Private key</option>
             <option value="keyboard">Keyboard-interactive</option>
@@ -119,9 +123,19 @@ export function ConnectionForm({ editor, folders, onClose, save, connect, test, 
           </select></label>
           <label className="checkbox aligned"><input type="checkbox" name="favorite" defaultChecked={profile?.favorite} /> Add to favorites</label>
         </div>}
-        {!serial && <details open={Boolean(source.initialDirectory || source.initialCommand || source.timeout || source.keepalive !== null || profile?.notes)}>
+        {!serial && <details open={Boolean(source.compatibility || source.initialDirectory || source.initialCommand || source.timeout || source.keepalive !== null || profile?.notes)}>
           <summary>Advanced options</summary>
           <div className="detail-fields">
+            <label>SSH compatibility<select value={compatibility} onChange={event => setCompatibility(event.target.value as SshCompatibility['mode'])}>
+              <option value="config">OpenSSH config (default)</option><option value="modern">OpenSSH algorithm defaults</option>
+              <option value="cisco">Legacy Cisco</option><option value="custom">Custom</option>
+            </select></label>
+            {compatibility === 'cisco' && <p className="compact-help">Allows SHA-1 key exchange, RSA host signatures, and HMAC-SHA1 for this connection only.</p>}
+            <fieldset hidden={compatibility !== 'custom'} disabled={compatibility !== 'custom'} className="detail-fields">
+              <label>KEX algorithms<input name="kex" defaultValue={custom?.kex} maxLength={1024} placeholder="Inherit OpenSSH config" spellCheck={false} /></label>
+              <label>Host key algorithms<input name="hostKey" defaultValue={custom?.hostKey} maxLength={1024} placeholder="Inherit OpenSSH config" spellCheck={false} /></label>
+              <label>MAC algorithms<input name="mac" defaultValue={custom?.mac} maxLength={1024} placeholder="Inherit OpenSSH config" spellCheck={false} /></label>
+            </fieldset>
             {!quick && <label>Remote startup<select value={startup ?? ''} onChange={event => setStartup(event.target.value as Target['startupMode'] || undefined)}>
               <option value="">Automatic</option><option value="none">Interactive CLI only</option><option value="posix">POSIX startup options</option>
             </select></label>}

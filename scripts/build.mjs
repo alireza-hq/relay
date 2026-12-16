@@ -1,6 +1,6 @@
 import { build as bundle } from 'esbuild';
 import { build as vite } from 'vite';
-import { mkdir } from 'node:fs/promises';
+import { copyFile, mkdir } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { makeIcon } from './icon.mjs';
@@ -25,3 +25,4 @@ await Promise.all([
   }),
   vite(),
 ]);
+await copyFile('dist/native/relay.ico', 'dist/renderer/assets/relay.ico');
