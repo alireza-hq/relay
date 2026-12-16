@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
-import { AlertTriangle, ArrowUpRight, Cable, CircleHelp, Command, Copy, FolderPlus, Maximize2, PanelLeftOpen, Pencil,
+import { AlertTriangle, ArrowUpRight, Cable, CircleHelp, Command, Copy, Eraser, FolderPlus, Maximize2, PanelLeftOpen, Pencil,
   Plus, RotateCw, Search, Server, Settings2, ShieldCheck, Split, Terminal, Unplug, X, Zap } from 'lucide-react';
 import { folderColors, type Folder, type FolderColor, type Profile, type SessionStart, type Settings, type Shell, type Snapshot,
   type Snippet, type SplitAxis, type State, type Target, type TrustRequest, type WorkspacePane, type WorkspaceTab } from '../shared/contracts';
@@ -289,6 +289,7 @@ export function App() {
     closePane: () => { if (tab && current) closePane(tab, current); },
     reconnect: () => { if (current && !live(activeState?.state)) reconnect(current); },
     snippets: () => setShowSnippets(true), settings: () => setShowSettings(true),
+    clearTerminal: () => { if (current) workspace.handles.current.get(current.id)?.clear(); },
   };
   hotkey.current = event => {
     if (event.defaultPrevented || event.isComposing || event.repeat || document.querySelector('dialog[open]')) return;
@@ -332,6 +333,10 @@ export function App() {
       { id: 'closePane', label: 'Close pane', shortcut: settings.shortcuts.closePane, run: shortcuts.closePane },
       { id: 'maximizePane', label: 'Maximize or restore pane', shortcut: settings.shortcuts.maximizePane, run: shortcuts.maximizePane },
     );
+    if (current && workspace.handles.current.has(current.id)) commands.push({
+      id: 'clearTerminal', label: 'Clear terminal', detail: 'Clear the active pane and its scrollback',
+      shortcut: settings.shortcuts.clearTerminal, icon: <Eraser size={15} />, run: shortcuts.clearTerminal,
+    });
     if (current && !live(activeState?.state)) commands.push({ id: 'reconnect', label: 'Reconnect pane', shortcut: settings.shortcuts.reconnect, run: shortcuts.reconnect });
     if (reconnectable.length) commands.push({ id: 'reconnectAll', label: 'Reconnect all saved sessions',
       icon: <RotateCw size={15} />, run: () => reconnectable.forEach(workspace.reconnect) });

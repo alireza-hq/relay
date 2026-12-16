@@ -14,6 +14,35 @@ await writeFile(knownHosts, '');
 const { private: key } = ssh2.utils.generateKeyPairSync('ed25519');
 const connections = new Set();
 const channels = [];
+const header = 'Port      Name             Status       Vlan   Duplex Speed';
+const statuses = ['connected', 'notconnect', 'disabled', 'err-disabled'];
+const statusColors = ['rgb(158, 206, 106)', 'rgb(247, 118, 142)', 'rgb(224, 175, 104)', 'rgb(247, 118, 142)'];
+const blue = 'rgb(122, 162, 247)';
+const purple = 'rgb(187, 154, 247)';
+const pages = 8;
+const pageSize = 30;
+const interfaceId = index => 'Gi1/0/' + String(index).padStart(3, '0');
+const vlan = index => String(100 + index);
+const terminalRow = index => {
+  const description = index % 2 ? 'disabled 20 desk' : 'uplink';
+  const status = statuses[(index - 1) % statuses.length];
+  return interfaceId(index) + '  ' + description + (index % 3 ? '  ' : ' ') + status + '  ' + vlan(index) + '  auto a-1000';
+};
+async function sendPage(record) {
+  if (record.sending || record.page >= pages || record.channel.destroyed) return;
+  record.sending = true;
+  const begin = record.page * pageSize + 1;
+  const lines = Array.from({ length: pageSize }, (_, index) => terminalRow(begin + index));
+  const block = ('\r\x1b[2K' + header + '\r\n' + lines.join('\r\n') + '\r\n');
+  const midpoint = block.indexOf(statuses[(begin - 1) % statuses.length], block.indexOf('\r\n')) + 3;
+  record.channel.write(block.slice(0, midpoint));
+  await sleep(45);
+  if (!record.channel.destroyed) {
+    record.channel.write(block.slice(midpoint) + (record.page + 1 < pages ? '\x1b[7m--More--\x1b[0m' : 'switch# '));
+    record.page++;
+  }
+  record.sending = false;
+}
 const server = new ssh2.Server({ hostKeys: [key] }, client => {
   connections.add(client);
   client.on('close', () => connections.delete(client));
@@ -24,12 +53,16 @@ const server = new ssh2.Server({ hostKeys: [key] }, client => {
   });
   client.on('ready', () => client.on('session', accept => {
     const session = accept();
-    const record = { cols: 80, rows: 24 };
+    const record = { cols: 80, rows: 24, page: 0, input: '', sending: false };
     session.on('pty', (reply, _reject, info) => { Object.assign(record, info); reply?.(); });
     session.on('window-change', (reply, _reject, info) => { Object.assign(record, info); reply?.(); });
     session.on('shell', reply => {
       record.channel = reply();
       record.channel.on('error', () => {});
+      record.channel.on('data', chunk => {
+        record.input += chunk.toString();
+        if (record.page > 0 && record.page < pages && chunk.toString() === ' ') void sendPage(record);
+      });
       channels.push(record);
     });
   }));
@@ -58,6 +91,35 @@ const expectColor = (page, text, color) => until(() => rows(page).evaluate((elem
   }
   return false;
 }), [text, color]), 'Wrong color for ' + text + ' (' + color + ')');
+
+async function checkCiscoViewport(page, checked) {
+  return rows(page).evaluate((element, { statuses, statusColors, blue, purple, pageSize, pages }) => {
+    const valid = [];
+    for (const row of element.children) {
+      const raw = row.textContent.replaceAll('\u00a0', ' ');
+      const index = Number(/^Gi1\/0\/(\d{3})\s/.exec(raw)?.[1]);
+      if (!Number.isInteger(index) || index < 1 || index > pageSize * pages || !raw.endsWith('a-1000')) continue;
+      const status = statuses[(index - 1) % statuses.length];
+      const offset = raw.lastIndexOf(status);
+      const vlan = String(100 + index);
+      const vlanOffset = raw.indexOf(vlan, offset + status.length);
+      const ink = [];
+      for (const span of row.querySelectorAll('span')) {
+        const color = getComputedStyle(span).color;
+        for (let column = 0; column < span.textContent.length; column++) ink.push(color);
+      }
+      const range = (start, width, color) => start >= 0 && ink.slice(start, start + width).length === width
+        && ink.slice(start, start + width).every(value => value === color);
+      if (range(0, 9, blue) && range(offset, status.length, statusColors[(index - 1) % statuses.length])
+        && range(vlanOffset, vlan.length, purple)) valid.push(index);
+      else return { failure: raw, valid };
+    }
+    return { valid };
+  }, { statuses, statusColors, blue, purple, pageSize, pages }).then(result => {
+    for (const index of result.valid) checked.add(index);
+    return result;
+  });
+}
 
 let app;
 let page;
@@ -136,6 +198,53 @@ try {
   await expectColor(page, '192.0.2.20', 'rgb(125, 207, 255)');
   await expectColor(page, 'administratively down', 'rgb(224, 175, 104)');
   await expectColor(page, 'connected', 'rgb(187, 154, 247)');
+  await sendPage(channels[0]);
+  const covered = new Set();
+  for (let number = 1; number <= pages; number++) {
+    await rendered(page, interfaceId(number * pageSize));
+    await until(async () => !(await checkCiscoViewport(page, covered)).failure, 'An eligible Cisco status row lost its color on page ' + number);
+    if (number < pages) {
+      await rendered(page, '--More--');
+      await viewport(page).locator('.xterm-helper-textarea').focus();
+      await page.keyboard.press('Space');
+    }
+  }
+  assert.equal(channels[0].input, ' '.repeat(pages - 1));
+  const ciscoRows = viewport(page).locator('.xterm-viewport');
+  async function auditHistory(checked) {
+    await ciscoRows.evaluate(element => { element.scrollTop = 0; });
+    for (let step = 0; step < 25 && checked.size < pageSize * pages; step++) {
+      await sleep(80);
+      await until(async () => !(await checkCiscoViewport(page, checked)).failure, 'Cisco history lost its color while scrolling');
+      await ciscoRows.evaluate(element => { element.scrollTop += element.clientHeight / 2; });
+    }
+    assert.equal(checked.size, pageSize * pages);
+    await ciscoRows.evaluate(element => { element.scrollTop = element.scrollHeight; });
+    await rendered(page, 'switch#');
+  }
+  await auditHistory(covered);
+  await page.getByRole('button', { name: 'New local terminal' }).click();
+  await page.getByRole('tab', { name: 'Cisco fixture', exact: true }).click();
+  await expectColor(page, interfaceId(pages * pageSize), blue);
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1120, 765));
+  await expectColor(page, interfaceId(pages * pageSize), blue);
+  await auditHistory(new Set());
+  await page.screenshot({ path: join(directory, 'cisco-pagination.png') });
+  const inputBeforeClear = channels[0].input;
+  // Put the parser mid-CSI at the time of the local clear.
+  cisco.write('\x1b[3');
+  await sleep(80);
+  await viewport(page).locator('.xterm-helper-textarea').focus();
+  await page.keyboard.press('Control+Shift+l');
+  await until(async () => !(await rows(page).textContent())?.includes('switch#'), 'Shortcut did not clear the SSH screen');
+  assert.equal(await viewport(page).locator('.relay-keyword-decoration').count(), 0);
+  await ciscoRows.evaluate(element => { element.scrollTop = 0; });
+  assert.ok(!(await rows(page).textContent()).includes(interfaceId(1)));
+  cisco.write('5mANSI-AFTER-CLEAR\x1b[0m\r\n' + terminalRow(1) + '\r\nCISCO-PANE-SENTINEL\r\n');
+  await expectColor(page, 'ANSI-AFTER-CLEAR', purple);
+  await expectColor(page, interfaceId(1), blue);
+  assert.equal(channels[0].input, inputBeforeClear);
+  console.log('Verified every one of 240 paginated Cisco rows, repeated headers, and no SSH input from Clear terminal.');
 
   await page.getByRole('button', { name: 'Split vertically', exact: true }).click();
   await page.getByRole('dialog', { name: 'Split vertically' }).getByRole('option', { name: /^Custom fixture/ }).click();
@@ -193,9 +302,43 @@ try {
   await scroll.evaluate(element => { element.scrollTop -= element.clientHeight * 3; });
   await until(async () => !(await rows(page).textContent())?.includes('END OF HIGHLIGHT FLOOD'), 'Scrollback view did not move');
   await until(() => viewport(page).locator('.relay-keyword-decoration').count().then(count => count > 0), 'Scrollback was not highlighted');
+  const customInput = custom.input;
+  await viewport(page).locator('.terminal-canvas').click({ button: 'right', modifiers: ['Shift'] });
+  await page.getByRole('menuitem', { name: 'Clear terminal', exact: true }).click();
+  await until(async () => !(await rows(page).textContent())?.includes('HIGH-VOLUME-'), 'Context menu did not clear the active split');
+  const other = page.locator('.pane-tab:not(.pane-inactive) [data-pane-active="false"] .xterm-rows');
+  assert.ok((await other.textContent()).includes('CISCO-PANE-SENTINEL'));
+  custom.channel.write('HIGH-VOLUME-22222\r\n');
+  await expectColor(page, 'HIGH-VOLUME-22222', 'rgb(158, 206, 106)');
+  assert.equal(custom.input, customInput);
+  assert.equal(channels[0].input, inputBeforeClear);
+  custom.channel.write('\x1b[?1049hALTERNATE-SCREEN-MARKER');
+  await rendered(page, 'ALTERNATE-SCREEN-MARKER');
+  await viewport(page).locator('.xterm-helper-textarea').focus();
+  await page.keyboard.press('Control+Shift+l');
+  await until(async () => !(await rows(page).textContent())?.includes('ALTERNATE-SCREEN-MARKER'), 'Clear did not work in an alternate screen');
+  custom.channel.write('\x1b[?1049lAFTER-ALTERNATE-SCREEN\r\n');
+  await rendered(page, 'AFTER-ALTERNATE-SCREEN');
+  assert.ok(!(await rows(page).textContent()).includes('HIGH-VOLUME-22222'));
+  assert.equal(custom.input, customInput);
   console.log('Cisco output, fragmented/wrapped matches, ANSI colors, split resizing, literal copy, and scrollback passed. Processed '
     + total + ' lines through the terminal to a visible highlighted marker in ' + elapsed + ' ms.');
   await page.screenshot({ path: join(directory, 'highlighting.png') });
+
+  await page.getByRole('button', { name: 'Choose shell' }).click();
+  await page.getByRole('menuitem', { name: 'Command Prompt' }).click();
+  await viewport(page).locator('.xterm-helper-textarea').focus();
+  await page.keyboard.insertText('set FIXTURE_CLEAR=LOCAL-BEFORE-CLEAR');
+  await page.keyboard.press('Enter');
+  await rendered(page, 'LOCAL-BEFORE-CLEAR');
+  await page.keyboard.insertText('echo %FIXTURE_CLEAR%');
+  await page.getByRole('button', { name: 'Command palette', exact: true }).click();
+  await page.getByRole('dialog', { name: 'Command palette' }).getByRole('option', { name: /^Clear terminal/ }).click();
+  await until(async () => !(await rows(page).textContent())?.includes('LOCAL-BEFORE-CLEAR'), 'Palette did not clear the local console');
+  await viewport(page).locator('.xterm-helper-textarea').focus();
+  await page.keyboard.press('Enter');
+  await rendered(page, 'LOCAL-BEFORE-CLEAR');
+  console.log('Command palette clear preserved the existing CMD process, environment and pending input.');
 
   await closeApp();
   app = await launch();

@@ -17,8 +17,8 @@ interface Style { foreground?: string; background?: string; bold: boolean }
 interface Run extends Style { column: number; width: number; cells: Cell[] }
 interface PaintedRow { marker: IMarker; decorations: IDecoration[]; signature: string }
 
-const maxRuns = 800;
 const maxWrappedRows = 24;
+const retainedRows = 96;
 
 function readLogicalLine(buffer: IBuffer, first: number, cols: number) {
   const rows: Row[] = [];
@@ -84,19 +84,22 @@ export class TerminalHighlighter {
   private profile?: HighlightProfile;
   private rules: ReturnType<typeof compileHighlightProfile> = [];
   private visible = false;
-  private timer?: ReturnType<typeof setTimeout>;
   private frame = 0;
-  private nextRow = 0;
-  private viewport = -1;
+  private scan?: { first: number; end: number; next: number; revision: number };
+  private revision = 0;
   private rows = new Map<number, PaintedRow>();
   private cache = new Map<string, ReturnType<typeof matchHighlightLine>>();
   private readonly subscriptions;
 
   constructor(private readonly terminal: Terminal) {
     this.subscriptions = [
-      terminal.onWriteParsed(() => this.schedule()), terminal.onScroll(() => this.schedule()),
-      terminal.onResize(() => { this.clear(); this.schedule(); }),
-      terminal.buffer.onBufferChange(() => { this.clear(); this.schedule(); }),
+      terminal.onWriteParsed(() => { this.revision++; this.schedule(); }),
+      terminal.onScroll(() => this.schedule()),
+      terminal.onRender(() => {
+        if (terminal.buffer.active.viewportY !== this.scan?.first) this.schedule();
+      }),
+      terminal.onResize(() => { this.clearDecorations(); this.schedule(); }),
+      terminal.buffer.onBufferChange(() => { this.scan = undefined; this.schedule(); }),
     ];
   }
 
@@ -104,30 +107,33 @@ export class TerminalHighlighter {
     if (profile !== this.profile) {
       this.profile = profile;
       this.rules = profile ? compileHighlightProfile(profile) : [];
-      this.cache.clear();
-      this.clear();
+      this.reset();
     }
     this.visible = visible;
-    if (!visible) this.clear();
+    if (!visible) {
+      cancelAnimationFrame(this.frame);
+      this.frame = 0;
+      this.scan = undefined;
+    }
     this.schedule();
   }
 
   private schedule() {
-    if (!this.visible || !this.rules.length || this.timer !== undefined || this.frame) return;
-    this.timer = setTimeout(() => {
-      this.timer = undefined;
-      this.frame = requestAnimationFrame(() => { this.frame = 0; this.paint(); });
-    }, 40);
+    if (!this.visible || !this.rules.length || this.frame || this.terminal.buffer.active.type !== 'normal') return;
+    this.frame = requestAnimationFrame(() => { this.frame = 0; this.paint(); });
   }
 
-  private clear() {
-    clearTimeout(this.timer);
-    this.timer = undefined;
+  private clearDecorations() {
     cancelAnimationFrame(this.frame);
     this.frame = 0;
-    this.viewport = -1;
+    this.scan = undefined;
     for (const entry of this.rows.values()) entry.marker.dispose();
     this.rows.clear();
+  }
+
+  reset() {
+    this.cache.clear();
+    this.clearDecorations();
   }
 
   private paint() {
@@ -138,17 +144,19 @@ export class TerminalHighlighter {
     // xterm exposes public markers only in the normal scrollback buffer.
     if (!this.visible || !this.profile || buffer.type !== 'normal') return;
     const retained = new Map<number, PaintedRow>();
-    let runs = 0;
     for (const entry of this.rows.values()) {
       const line = entry.marker.line;
-      if (line < first || line >= end) entry.marker.dispose();
-      else { retained.set(line, entry); runs += entry.decorations.length; }
+      if (entry.marker.isDisposed || line < Math.max(0, first - retainedRows) || line >= end + retainedRows || retained.has(line)) {
+        entry.marker.dispose();
+      } else retained.set(line, entry);
     }
     this.rows = retained;
-    if (this.viewport !== first || this.nextRow < first || this.nextRow >= end) this.nextRow = first;
-    this.viewport = first;
+    if (this.scan?.first !== first || this.scan.end !== end || this.scan.next >= end) {
+      this.scan = { first, end, next: first, revision: this.revision };
+    }
+    const scan = this.scan;
 
-    let begin = this.nextRow;
+    let begin = scan.next;
     if (begin === first) {
       const lookBehind = Math.min(maxWrappedRows - 1, Math.max(0, Math.floor(maxHighlightText / terminal.cols) - 1));
       for (let count = 0; count < lookBehind && begin > 0 && buffer.getLine(begin)?.isWrapped; count++) begin--;
@@ -164,26 +172,25 @@ export class TerminalHighlighter {
         this.cache.set(line.text, matches);
       }
       for (const row of line.rows) {
-        if (row.index < this.nextRow || row.index >= end) continue;
+        if (row.index < scan.next || row.index >= end) continue;
         const desired = matches.length ? rowRuns(row, matches, this.profile.preserveAnsi) : [];
         const signature = JSON.stringify(desired);
         const painted = this.rows.get(row.index);
         if (painted?.signature === signature) continue;
         if (painted) {
-          runs -= painted.decorations.length;
           painted.marker.dispose();
           this.rows.delete(row.index);
         }
-        if (desired.length && runs < maxRuns) {
-          const entry = this.decorate(row.index, desired.slice(0, maxRuns - runs), signature);
-          if (entry) { runs += entry.decorations.length; this.rows.set(row.index, entry); }
+        if (desired.length) {
+          const entry = this.decorate(row.index, desired, signature);
+          if (entry) this.rows.set(row.index, entry);
         }
       }
       begin = line.next;
-      this.nextRow = begin;
+      scan.next = begin;
       if (performance.now() >= deadline && begin < end) { this.schedule(); return; }
     }
-    this.nextRow = first;
+    if (scan.revision !== this.revision) this.schedule();
   }
 
   private decorate(row: number, runs: Run[], signature: string) {
@@ -220,7 +227,7 @@ export class TerminalHighlighter {
   }
 
   dispose() {
-    this.clear();
+    this.reset();
     for (const subscription of this.subscriptions) subscription.dispose();
   }
 }

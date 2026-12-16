@@ -3,6 +3,7 @@ import { z } from 'zod';
 import { deviceTypes, folderColors, shortcutActions, type WorkspaceNode } from '../shared/contracts';
 import { compileHighlightRule, highlightBuiltIns, highlightContexts, maxHighlightProfiles, maxHighlightRules } from '../shared/highlighting';
 import { shortcutConflicts, validShortcut } from '../shared/shortcuts';
+import { defaultShortcuts } from '../shared/defaults';
 
 const text = (length: number) => z.string().max(length).refine(value => !value.includes('\0'));
 const line = (length: number) => text(length).refine(value => !/[\r\n]/.test(value));
@@ -96,7 +97,11 @@ export const appearance = z.strictObject({
 export const settings = appearance.extend({
   connectionSort: z.enum(['manual', 'alphabetical']).optional(),
   confirmMultiline: z.boolean(),
-  shortcuts: z.record(z.enum(shortcutActions), z.string().max(30).refine(validShortcut))
+  shortcuts: z.preprocess(value => {
+    if (!value || typeof value !== 'object' || Array.isArray(value) || 'clearTerminal' in value) return value;
+    const binding = defaultShortcuts.clearTerminal;
+    return { ...value, clearTerminal: Object.values(value).includes(binding) ? '' : binding };
+  }, z.record(z.enum(shortcutActions), z.string().max(30).refine(validShortcut)))
     .refine(bindings => !shortcutConflicts(bindings).length, 'Shortcut bindings must be unique.'),
   defaultShell: line(160),
   scrollback: integer(0, 100000), copyOnSelect: z.boolean(), rightClick: z.enum(['menu', 'paste']),

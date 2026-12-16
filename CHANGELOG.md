@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.2.1 · 2026-12-16
+
+- Keep terminal highlights consistent through Cisco pagination, scrollback, resizing, and tab or pane changes. Recognize tightly spaced Cisco status and VLAN fields.
+- Add **Clear terminal** for the active pane. Use Ctrl+Shift+L, the terminal context menu, or the command palette. Clearing discards display history locally and keeps the session running.
+
 ## 1.2.0 · 2026-12-16
 
 - Add terminal keyword highlighting with literal and bounded RE2 matching, whole-word and case controls, ordered rules, foreground and background colors, and bold emphasis.

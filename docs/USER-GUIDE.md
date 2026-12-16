@@ -44,11 +44,14 @@ Open **Snippets** to create, search, favorite, edit, duplicate, and delete comma
 | Manage snippets | Ctrl+Shift+J |
 | Toggle sidebar | Ctrl+Shift+B |
 | Settings | Ctrl+, |
+| Clear terminal | Ctrl+Shift+L |
 | Terminal copy, paste, and find | Ctrl+C with a selection or Ctrl+Shift+C / Ctrl+Shift+V or right-click / Ctrl+Shift+F |
 
 In **Settings → Shortcuts**, select a binding, press the new chord, and save. Clear a binding to send those keys to the terminal. The Ctrl+K default takes precedence over the same shell chord. Relay displays conflicts and keeps terminal copy, paste, and find reserved.
 
 Ctrl+C interrupts the running command when there is no selection. Shift+right-click opens the terminal context menu. **Settings → Terminal** also lets you choose the context menu as the right-click action.
+
+**Clear terminal** empties the active pane’s display and scrollback while keeping the session running. Find it in the command palette or the terminal context menu, or set a binding in **Settings → Shortcuts**. Other panes keep their history.
 
 In **Settings → Terminal**, choose **Read Windows Terminal settings**, choose a detected profile, and import it into the settings draft. Relay preserves the order of comma-separated font faces and converts Windows Terminal font sizes from points to CSS pixels. Adjust weight, line height, and letter spacing under **Font weight and spacing**. Save named appearance presets under **Relay terminal profiles**. Local PowerShell uses its normal startup profile and remote shells provide their own prompts.
 

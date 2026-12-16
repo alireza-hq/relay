@@ -5,7 +5,7 @@ export const shortcutLabels: Record<ShortcutAction, string> = {
   previousTab: 'Previous tab', sidebar: 'Toggle sidebar', splitVertical: 'Split vertically',
   splitHorizontal: 'Split horizontally', nextPane: 'Next pane', previousPane: 'Previous pane',
   maximizePane: 'Maximize or restore pane', closePane: 'Close pane', reconnect: 'Reconnect pane',
-  snippets: 'Manage snippets', settings: 'Settings',
+  snippets: 'Manage snippets', settings: 'Settings', clearTerminal: 'Clear terminal',
 };
 const reserved = new Set(['Ctrl+Shift+C', 'Ctrl+Shift+V', 'Ctrl+Shift+F']);
 const aliases: Record<string, string> = { ArrowLeft: 'Left', ArrowRight: 'Right', ArrowUp: 'Up', ArrowDown: 'Down' };

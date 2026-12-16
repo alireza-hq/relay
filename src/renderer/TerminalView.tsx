@@ -2,10 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Terminal, type ITheme } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
-import { ArrowDown, ArrowUp, Clipboard, Copy, Search, X } from 'lucide-react';
+import { ArrowDown, ArrowUp, Clipboard, Copy, Eraser, Search, X } from 'lucide-react';
 import type { Settings, State } from '../shared/contracts';
 import type { HighlightProfile } from '../shared/highlighting';
 import { TerminalHighlighter } from './TerminalHighlighter';
+import { clearTerminalDisplay } from './clear-terminal';
 import { cleanClipboard, multipleLines } from '../shared/terminal-input';
 import { terminalFontStack, terminalSymbolFont } from '../shared/terminal-font';
 import { Confirm, IconButton, type MenuState, value } from './ui';
@@ -15,6 +16,7 @@ export interface TerminalHandle {
   snippet: (text: string, execute: boolean) => boolean;
   focus: () => void;
   search: () => void;
+  clear: () => void;
   dimensions: () => { cols: number; rows: number };
 }
 
@@ -32,6 +34,7 @@ export function TerminalView({ id, visible, focused, onFocus, settings, state, h
   const searchField = useRef<HTMLInputElement>(null);
   const term = useRef<Terminal>(null);
   const highlighter = useRef<TerminalHighlighter>(null);
+  const clearAction = useRef<() => void>(null);
   const scheduleFit = useRef<() => void>(null);
   const addon = useRef<SearchAddon>(null);
   const current = useRef(settings);
@@ -142,6 +145,14 @@ export function TerminalView({ id, visible, focused, onFocus, settings, state, h
       setFound(resultCount ? (resultIndex + 1) + ' / ' + resultCount : '0 matches');
     });
     if (shown.current) fitting.fit();
+    const clear = () => terminal.write('', () => {
+      if (!active) return;
+      search.clearDecorations();
+      setFound('');
+      highlighting.reset();
+      clearTerminalDisplay(terminal);
+    });
+    clearAction.current = clear;
     register(id, {
       write: (data, done) => terminal.write(data, done), focus: () => terminal.focus(),
       snippet: (text, execute) => {
@@ -154,6 +165,7 @@ export function TerminalView({ id, visible, focused, onFocus, settings, state, h
         return true;
       },
       search: () => { setSearchOpen(true); searchField.current?.focus(); },
+      clear,
       dimensions: () => ({ cols: terminal.cols, rows: terminal.rows }),
     });
     return () => {
@@ -164,6 +176,7 @@ export function TerminalView({ id, visible, focused, onFocus, settings, state, h
       scheduleFit.current = null;
       register(id, null);
       highlighter.current = null;
+      clearAction.current = null;
       highlighting.dispose();
       term.current = null;
       terminal.dispose();
@@ -222,6 +235,7 @@ export function TerminalView({ id, visible, focused, onFocus, settings, state, h
         { label: 'Paste', icon: <Clipboard size={14} />, run: paste, disabled: state !== 'active' },
         { label: 'Select all', run: () => { terminal.selectAll(); terminal.focus(); } },
         { label: 'Find in terminal', icon: <Search size={14} />, run: () => setSearchOpen(true) },
+        { label: 'Clear terminal', icon: <Eraser size={14} />, divider: true, run: () => { clearAction.current?.(); terminal.focus(); } },
       ] });
     }} />
     {searchOpen && visible && <div className="terminal-search">

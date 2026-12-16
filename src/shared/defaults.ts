@@ -4,7 +4,7 @@ export const defaultShortcuts: Shortcuts = {
   palette: 'Ctrl+K', newTab: 'Ctrl+Shift+T', closeTab: 'Ctrl+Shift+W', nextTab: 'Ctrl+Tab', previousTab: 'Ctrl+Shift+Tab',
   sidebar: 'Ctrl+Shift+B', splitVertical: 'Ctrl+Shift+D', splitHorizontal: 'Ctrl+Shift+H',
   nextPane: 'Ctrl+Shift+Right', previousPane: 'Ctrl+Shift+Left', maximizePane: 'Ctrl+Shift+M',
-  closePane: 'Ctrl+Shift+Q', reconnect: 'Ctrl+Shift+R', snippets: 'Ctrl+Shift+J', settings: 'Ctrl+,',
+  closePane: 'Ctrl+Shift+Q', reconnect: 'Ctrl+Shift+R', snippets: 'Ctrl+Shift+J', settings: 'Ctrl+,', clearTerminal: 'Ctrl+Shift+L',
 };
 
 export const tokyoNight: Scheme = {

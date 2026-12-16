@@ -1,7 +1,7 @@
 {
   "name": "relay",
   "productName": "Relay",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "Windows SSH and terminal workspace",
   "author": "Relay",
   "private": true,
@@ -60,7 +60,7 @@
   "build": {
     "appId": "app.relay.desktop",
     "directories": {
-      "output": "release/v1.2.0"
+      "output": "release/v1.2.1"
     },
     "files": [
       "dist/main/**",

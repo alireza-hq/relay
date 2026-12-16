@@ -105,7 +105,7 @@ export interface SessionStart {
 }
 
 export const shortcutActions = ['palette', 'newTab', 'closeTab', 'nextTab', 'previousTab', 'sidebar', 'splitVertical',
-  'splitHorizontal', 'nextPane', 'previousPane', 'maximizePane', 'closePane', 'reconnect', 'snippets', 'settings'] as const;
+  'splitHorizontal', 'nextPane', 'previousPane', 'maximizePane', 'closePane', 'reconnect', 'snippets', 'settings', 'clearTerminal'] as const;
 export type ShortcutAction = typeof shortcutActions[number];
 export type Shortcuts = Record<ShortcutAction, string>;
 export type SplitAxis = 'horizontal' | 'vertical';

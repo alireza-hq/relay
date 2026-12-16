@@ -8,8 +8,8 @@ import { test } from 'node:test';
 import { collectBackup, importBackup, validateBackup } from '../src/main/backup-data';
 import { decryptBackup, encryptBackup } from '../src/main/backup-format';
 import { RelayDatabase } from '../src/main/database';
-import { highlightConfig } from '../src/main/schema';
-import { blankTarget } from '../src/shared/defaults';
+import { highlightConfig, settings as settingsSchema } from '../src/main/schema';
+import { blankTarget, defaults } from '../src/shared/defaults';
 import { builtInHighlightProfile, compileHighlightProfile, compileHighlightRule, defaultHighlightConfig, matchHighlightLine,
   resolveHighlightProfile, type HighlightRule } from '../src/shared/highlighting';
 import type { BackupSections, Folder, ProfileInput } from '../src/shared/contracts';
@@ -36,6 +36,20 @@ test('Cisco status and brief output use columns and typed identifiers instead of
   assert.deepEqual(read('MAC aabb.ccdd.1234, IP 2001:db8::20, arbitrary 20 down 3255 and malformed 299.0.2.1'),
     [['aabb.ccdd.1234', '#7DCFFF'], ['2001:db8::20', '#7DCFFF']]);
   assert.deepEqual(read('Description: backup disconnected after 12 attempts'), []);
+  assert.deepEqual(read('Gi1/0/200  disabled 20 desk connected 300 a-full a-1000'),
+    [['Gi1/0/200', '#7AA2F7'], ['connected', '#9ECE6A'], ['300', '#BB9AF7']]);
+  assert.deepEqual(read('Hu1/0/48   lobby disabled 127 auto auto'),
+    [['Hu1/0/48', '#7AA2F7'], ['disabled', '#E0AF68'], ['127', '#BB9AF7']]);
+});
+
+test('older settings and encrypted backup schemas add Clear Terminal without replacing a custom shortcut', () => {
+  const { clearTerminal, ...previous } = defaults.shortcuts;
+  assert.equal(settingsSchema.parse({ ...defaults, shortcuts: previous }).shortcuts.clearTerminal, clearTerminal);
+  const conflicting = settingsSchema.parse({ ...defaults, shortcuts: { ...previous, snippets: clearTerminal } }).shortcuts;
+  assert.equal(conflicting.clearTerminal, '');
+  assert.equal(conflicting.snippets, clearTerminal);
+  assert.equal(settingsSchema.parse({ ...defaults, shortcuts: { ...previous, clearTerminal: 'Ctrl+Shift+Y' } }).shortcuts.clearTerminal,
+    'Ctrl+Shift+Y');
 });
 
 test('literal quoting, case, whole words and explicit priority produce non-overlapping spans', () => {

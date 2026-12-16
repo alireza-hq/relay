@@ -43,13 +43,14 @@ const ipv4Pattern = '(?:' + octet + '\\.){3}' + octet;
 const strictIpv4 = new RegExp('^' + ipv4Pattern + '$');
 const ipv4 = rule('ipv4', ipv4Pattern, colors.cyan, 'ipv4');
 const ipv6 = rule('ipv6', '[a-f0-9:]*:[a-f0-9:.]*', colors.cyan, 'ipv6');
-const interfaces = '(?:TenGigabitEthernet|GigabitEthernet|FastEthernet|Ethernet|Port-channel|Te|Gi|Fa|Eth|Et|Po)[0-9]+(?:/[0-9]+)*(?:[.:][0-9]+)?';
+const interfaces = '(?:TwentyFiveGigE|FortyGigabitEthernet|HundredGigE|TenGigabitEthernet|GigabitEthernet|FastEthernet|Ethernet|Port-channel|Twe|Fo|Hu|Te|Gi|Fa|Eth|Et|Po)[0-9]+(?:/[0-9]+)*(?:[.:][0-9]+)?';
 const statusInterfaces = '(?:' + interfaces + '|Vlan[0-9]{1,4}|(?:Loopback|Tunnel)[0-9]+)';
 const vlan = 'vlan[ \\t]*[0-9]{1,4}';
 const ciscoStates = 'administratively down|err-disabled|notconnect|disconnected|connected|forwarding|blocking|disabled|enabled|shutdown|warning|success|failed|error|down|up';
 const interfacePrefix = new RegExp('^\\s*' + interfaces + '\\s+', 'i');
-const statusTable = RE2JS.compile('(?:^|[ \\t]{2,})(' + ciscoStates +
+const statusTable = RE2JS.compile('\\b(' + ciscoStates +
   ')\\s+(?:[0-9]{1,4}|trunk|access|routed|unassigned|--)(?:\\s|$)', RE2JS.CASE_INSENSITIVE);
+const duplex = /^(?:a-)?(?:full|half|auto|unknown|--)(?:\s|$)/i;
 const ipTable = new RegExp('^\\s*' + statusInterfaces + '\\s+\\S+\\s+(?:YES|NO)\\s+\\S+\\s+', 'i');
 const interfaceDetail = new RegExp('^\\s*' + statusInterfaces + '\\s+is\\s+', 'i');
 const statusVlan = /^\s+([0-9]{1,4})(?=\s|$)/;
@@ -142,13 +143,25 @@ export function matchHighlightLine(input: string, rules: Compiled): HighlightMat
   const occupied = new Uint8Array(text.length);
   const matches: HighlightMatch[] = [];
   const contextual = rules.some(({ rule }) => rule.context === 'cisco-status' || rule.context === 'cisco-vlan');
-  const prefix = contextual ? interfacePrefix.exec(text)?.[0].length : undefined;
-  const table = prefix !== undefined ? statusTable.matcher(text.slice(prefix)) : undefined;
-  const tableMatch = table?.find();
-  const stateEnd = tableMatch ? prefix! + table!.end(1) : undefined;
-  const stateStart = tableMatch ? prefix! + table!.start(1)
-    : (contextual ? ipTable.exec(text)?.[0].length ?? interfaceDetail.exec(text)?.[0].length
-      ?? (severity.test(text) ? 0 : undefined) : undefined);
+  let stateStart = contextual ? ipTable.exec(text)?.[0].length ?? interfaceDetail.exec(text)?.[0].length
+    ?? (severity.test(text) ? 0 : undefined) : undefined;
+  let stateEnd: number | undefined;
+  const prefix = contextual && stateStart === undefined ? interfacePrefix.exec(text)?.[0].length : undefined;
+  if (prefix !== undefined) {
+    const body = text.slice(prefix);
+    const table = statusTable.matcher(body);
+    while (table.find()) {
+      const start = table.start(1);
+      if (start > 0 && !/\s/.test(body[start - 1]!)) continue;
+      const afterVlan = body.slice(table.end()).trimStart();
+      // The duplex column distinguishes a real status from text such as "disabled 20" in a port name.
+      // Until that column arrives, accept a terminal VLAN field or a normally aligned status.
+      if (afterVlan && !duplex.test(afterVlan) && (start === 0 || !/\s{2}$/.test(body.slice(start - 2, start)))) continue;
+      stateStart = prefix + start;
+      stateEnd = prefix + table.end(1);
+      if (duplex.test(afterVlan)) break;
+    }
+  }
   const vlanField = stateEnd === undefined ? undefined : statusVlan.exec(text.slice(stateEnd))?.[0];
   for (const { rule, expression } of rules) {
     if (matches.length >= 180) break;
