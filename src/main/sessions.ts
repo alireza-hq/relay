@@ -1,4 +1,3 @@
-import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawn, type IPty } from 'node-pty';
 import type { SessionEvent, SessionStart, State, Target } from '../shared/contracts';
@@ -6,6 +5,7 @@ import type { RelayDatabase } from './database';
 import { asError, RelayError } from './errors';
 import { home, type DetectedShell } from './platform';
 import { sshFile, type SshManager } from './ssh';
+import { readSshLog, sshExit } from './ssh-errors';
 import type { PtyGuard } from './pty-guard';
 
 interface Session {
@@ -25,51 +25,12 @@ interface Session {
 const outputWindow = 256 * 1024;
 const outputLimit = 1024 * 1024;
 
-async function readSshLog(path: string) {
-  const file = await open(path, 'r');
-  try {
-    const size = (await file.stat()).size;
-    const bytes = Buffer.alloc(Math.min(size, 32768));
-    const { bytesRead } = await file.read(bytes, 0, bytes.length, size - bytes.length);
-    return bytes.toString('utf8', 0, bytesRead);
-  } finally { await file.close(); }
-}
-
 function sanitizeEnvironment(): Record<string, string> {
   const environment: Record<string, string> = {};
   for (const [key, value] of Object.entries(process.env)) {
     if (value !== undefined && !/^(?:ELECTRON_|NODE_OPTIONS$|SSH_ASKPASS|RELAY_AUTH_)/i.test(key)) environment[key] = value;
   }
   return { ...environment, TERM: 'xterm-256color', COLORTERM: 'truecolor', TERM_PROGRAM: 'Relay' };
-}
-
-function sshExit(log: string, exitCode: number, authenticated: boolean) {
-  if (/REMOTE HOST IDENTIFICATION HAS CHANGED|Host key verification failed|no matching host key type found/i.test(log)) {
-    const fingerprint = /SHA256:[a-z\d+/]{43}/i.exec(log)?.[0];
-    return { message: 'SSH HOST KEY CHANGED OR COULD NOT BE VERIFIED. Verify the server’s fingerprint independently before retrying.'
-      + (fingerprint ? '\nServer fingerprint ' + fingerprint : ''), network: false };
-  }
-  if (/UNPROTECTED PRIVATE KEY FILE|bad permissions/i.test(log)) {
-    return { message: 'Windows OpenSSH refused this private key because its file permissions are too open. Select a key restricted to your Windows account.', network: false };
-  }
-  if (/Permission denied|Authentication failed|no more authentication methods/i.test(log)) {
-    return { message: 'SSH authentication failed. Check the username, password, private-key passphrase or Windows SSH agent.', network: false };
-  }
-  if (/Connection timed out|Timeout, server .* not responding|Operation timed out/i.test(log)) {
-    return { message: 'The SSH connection timed out.', network: true };
-  }
-  if (/Connection refused/i.test(log)) return { message: 'The SSH server refused the connection.', network: true };
-  if (/Could not resolve hostname/i.test(log)) return { message: 'Windows could not resolve the SSH hostname.', network: true };
-  if (/Connection (?:reset|closed)|closed by remote host|Broken pipe|Software caused connection abort|Network is unreachable|No route to host/i.test(log)) {
-    return { message: 'The SSH connection was lost.', network: true };
-  }
-  if (/no matching|Unable to negotiate/i.test(log)) {
-    return { message: 'The server and Windows OpenSSH could not negotiate compatible security algorithms.', network: false };
-  }
-  if (authenticated && (exitCode === -1 || exitCode === 0xffffffff || exitCode === 255)) {
-    return { message: 'The SSH connection ended without a usable remote exit status.', network: true };
-  }
-  return { message: 'OpenSSH exited with status ' + exitCode + '.', network: false };
 }
 
 export class Sessions {
@@ -270,7 +231,7 @@ export class Sessions {
       cleanup();
       if (signal.aborted) return;
       const failure = asError(error);
-      if (attempt > 0 && failure.code === 'host_unreachable' && attempt < this.db.readSettings().reconnect) {
+      if (attempt > 0 && failure.code === 'network' && attempt < this.db.readSettings().reconnect) {
         this.queueRetry(session, attempt + 1, failure.message);
         return;
       }

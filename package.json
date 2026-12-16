@@ -1,7 +1,7 @@
 {
   "name": "relay",
   "productName": "Relay",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "description": "Windows SSH and terminal workspace",
   "author": "Relay",
   "private": true,
@@ -21,8 +21,13 @@
   },
   "overrides": {
     "tar": "8.1.9",
-    "app-builder-lib": { "minimatch": "11.0.13", "semver": "7.8.6" },
-    "@electron/universal": { "minimatch": "11.0.13" }
+    "app-builder-lib": {
+      "minimatch": "11.0.13",
+      "semver": "7.8.6"
+    },
+    "@electron/universal": {
+      "minimatch": "11.0.13"
+    }
   },
   "devDependencies": {
     "@electron/fuses": "1.8.0",
@@ -52,7 +57,7 @@
   "build": {
     "appId": "app.relay.desktop",
     "directories": {
-      "output": "release/v1.0.0"
+      "output": "release/v1.0.1"
     },
     "files": [
       "dist/main/**",

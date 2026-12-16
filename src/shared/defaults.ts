@@ -25,7 +25,7 @@ export const defaults: Settings = {
   confirmMultiline: true, shortcuts: defaultShortcuts,
   defaultShell: '', fontFamily: 'CaskaydiaCove Nerd Font Mono', fontSize: 14, fontWeight: 400, lineHeight: 1, letterSpacing: 0,
   scheme: tokyoNight, cursor: 'bar',
-  cursorBlink: true, opacity: 100, scrollback: 10000, copyOnSelect: false, rightClick: 'menu',
+  cursorBlink: true, opacity: 100, scrollback: 10000, copyOnSelect: false, rightClick: 'paste',
   confirmClose: true, sidebarWidth: 268, sidebarCollapsed: false, timeout: 15,
   keepalive: 30, keepaliveCount: 3, reconnect: 0,
 };

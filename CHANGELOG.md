@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.0.1 · 2026-12-16
+
+- Fixed SSH connections on Windows OpenSSH versions affected by the `ssh-keyscan` key-exchange bug. Relay uses `ssh.exe` for host verification, accepts existing OpenSSH `known_hosts` entries, and prompts for unknown fingerprints. Changed host keys remain blocked.
+- Distinguished network, authentication, host-key, and key-exchange failures in connection messages.
+- Made right-click paste the terminal default. Ctrl+C copies a selection and still interrupts the running command when no text is selected.
+
 ## 1.0.0 · 2026-12-16
 
 - Added nested terminal splits, draggable dividers, independent pane focus, and pane maximization.

@@ -144,7 +144,9 @@ async function start() {
   const native = join(app.isPackaged ? process.resourcesPath : join(__dirname, '..'), 'native');
   const helper = join(native, 'relay-askpass.exe');
   guard = new PtyGuard(join(native, 'relay-pty-guard.exe'));
-  const ssh = new SshManager(db, join(data, 'ssh-runtime'), helper, request => send('ssh.approval', request));
+  const knownHostsArgument = !app.isPackaged
+    ? process.argv.find(arg => arg.startsWith('--relay-known-hosts='))?.slice('--relay-known-hosts='.length) : undefined;
+  const ssh = new SshManager(db, join(data, 'ssh-runtime'), helper, request => send('ssh.approval', request), knownHostsArgument);
   sessions = new Sessions(db, ssh, guard, id => detected.find(shell => shell.id === id), event => send('session.event', event));
   bind(db, sessions, ssh);
   detected = await detectShells();

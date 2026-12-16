@@ -1,6 +1,8 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
+import { createHmac, randomBytes, randomUUID } from 'node:crypto';
 import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
+import { createServer } from 'node:net';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { spawn as spawnPty } from 'node-pty';
@@ -25,6 +27,8 @@ const system = join(process.env.SystemRoot, 'System32');
 const root = resolve('.relay-test');
 await mkdir(root, { recursive: true });
 const directory = await mkdtemp(join(root, 'run-'));
+const knownHostsFile = join(directory, 'fixture_known_hosts');
+await writeFile(knownHostsFile, '');
 const keyFile = join(directory, 'protected private key');
 await writeFile(keyFile, userKey.private);
 const identity = execFileSync(join(system, 'whoami.exe'), ['/user', '/fo', 'csv', '/nh'], { encoding: 'utf8' });
@@ -162,15 +166,88 @@ async function trust(page, decision = 'Trust and connect') {
   await dialog.getByRole('button', { name: decision, exact: true }).click();
 }
 
-async function launch() {
+async function launch(agentPath) {
   const env = Object.fromEntries(Object.entries(process.env).filter(([name]) =>
     !['ELECTRON_RUN_AS_NODE', 'NO_COLOR'].includes(name.toUpperCase())));
-  const app = await electron.launch({ args: ['.', '--relay-data-dir=' + directory], env, timeout: 30000 });
+  if (agentPath) env.SSH_AUTH_SOCK = agentPath;
+  const app = await electron.launch({
+    args: ['.', '--relay-data-dir=' + directory, '--relay-known-hosts=' + knownHostsFile], env, timeout: 30000,
+  });
   const page = await app.firstWindow();
   page.setDefaultTimeout(15000);
   await page.getByRole('heading', { name: 'Connections' }).waitFor();
   assert.equal(await page.evaluate(() => location.origin), 'relay://app');
   return { app, page };
+}
+
+async function isolatedAgent() {
+  const path = '\\\\.\\pipe\\Relay-test-agent-' + randomUUID();
+  const key = utils.parseKey(userKey.private, passphrase);
+  const sockets = new Set();
+  function uint(value) {
+    const bytes = Buffer.alloc(4);
+    bytes.writeUInt32BE(value);
+    return bytes;
+  }
+  const field = data => Buffer.concat([uint(data.length), data]);
+  function reply(request) {
+    if (request[0] === 11) return Buffer.concat([Buffer.from([12]), uint(1), field(key.getPublicSSH()), uint(0)]);
+    if (request[0] === 13 && request.length >= 13) {
+      const keyLength = request.readUInt32BE(1);
+      const offset = 5 + keyLength;
+      if (offset + 8 <= request.length && key.getPublicSSH().equals(request.subarray(5, offset))) {
+        const end = offset + 4 + request.readUInt32BE(offset);
+        if (end + 4 === request.length) {
+          const signature = key.sign(request.subarray(offset + 4, end));
+          return Buffer.concat([Buffer.from([14]), field(Buffer.concat([field(Buffer.from(key.type)), field(signature)]))]);
+        }
+      }
+    }
+    return Buffer.from([request[0] === 27 ? 28 : 5]);
+  }
+  const server = createServer(socket => {
+    sockets.add(socket);
+    socket.on('error', () => socket.destroy());
+    socket.on('close', () => sockets.delete(socket));
+    let pending = Buffer.alloc(0);
+    socket.on('data', chunk => {
+      pending = Buffer.concat([pending, chunk]);
+      if (pending.length > 65536) { socket.destroy(); return; }
+      while (pending.length >= 5 && pending.length >= 4 + pending.readUInt32BE(0)) {
+        const length = pending.readUInt32BE(0);
+        if (!length) { socket.destroy(); return; }
+        socket.write(field(reply(pending.subarray(4, 4 + length))));
+        pending = pending.subarray(4 + length);
+      }
+    });
+  });
+  await new Promise((resolve, reject) => { server.once('error', reject); server.listen(path, resolve); });
+  return { path, close: () => new Promise(resolve => {
+    sockets.forEach(socket => socket.destroy());
+    server.close(resolve);
+  }) };
+}
+
+async function verifyAgentAndKnownHosts(page, remote) {
+  const salt = randomBytes(20);
+  const hostHash = createHmac('sha1', salt).update('[127.0.0.1]:' + remote.port).digest('base64');
+  const entry = '|1|' + salt.toString('base64') + '|' + hostHash + ' ' + hostKeys[0].public.trim() + '\n';
+  await writeFile(knownHostsFile, entry);
+  await page.getByRole('button', { name: /^Quick connect/ }).click();
+  const form = page.getByRole('dialog', { name: 'Quick connect' });
+  await form.getByLabel('Host', { exact: true }).fill('127.0.0.1');
+  await form.getByLabel('Port', { exact: true }).fill(String(remote.port));
+  await form.getByLabel('Username', { exact: true }).fill(username);
+  await form.getByRole('button', { name: 'Test connection' }).click();
+  await form.getByText('SSH authentication succeeded.').waitFor();
+  assert.ok(remote.metrics.attempts.includes('publickey'));
+  assert.equal(await page.getByRole('alertdialog', { name: 'Verify SSH host key' }).count(), 0);
+  assert.equal(await readFile(knownHostsFile, 'utf8'), entry);
+  assert.deepEqual(await page.evaluate(async () => (await window.relay.snapshot()).value.hostKeys), []);
+  await form.getByRole('button', { name: 'Cancel' }).click();
+  await writeFile(knownHostsFile, '');
+  remote.metrics.attempts.length = 0;
+  console.log('Isolated agent authentication and native hashed known_hosts verification passed.');
 }
 
 async function selectedPane(page) {
@@ -374,9 +451,11 @@ async function recordProfile(page, port, name, auth, initial = false) {
 
 let application;
 let remote;
+let agent;
 try {
   remote = await fixture(hostKeys[0].private);
-  ({ app: application } = await launch());
+  agent = await isolatedAgent();
+  ({ app: application } = await launch(agent.path));
   let page = await application.firstWindow();
   page.on('pageerror', error => console.error('Renderer error:', error.message));
   await state(page, 'Running');
@@ -406,6 +485,21 @@ try {
   await terminalCommand(page, 'set _RELAY_MARK=RELAY-CMD');
   await terminalCommand(page, 'echo %_RELAY_MARK%-OK');
   await terminalText(page, 'RELAY-CMD-OK');
+  const cmdPane = page.locator('.pane-tab:not(.pane-inactive) [data-pane-active="true"] .terminal-canvas');
+  await application.evaluate(({ clipboard }) => {
+    let fixtureClipboard = 'echo %_RELAY_MARK%-PASTED';
+    clipboard.readText = async () => fixtureClipboard;
+    clipboard.writeText = async text => { fixtureClipboard = text; };
+  });
+  await cmdPane.click({ button: 'right' });
+  await page.keyboard.press('Enter');
+  await terminalText(page, 'RELAY-CMD-PASTED');
+  await cmdPane.click({ button: 'right', modifiers: ['Shift'] });
+  await openMenu(page, 'Select all');
+  await page.keyboard.press('Control+c');
+  await until(() => application.evaluate(async ({ clipboard }) => (await clipboard.readText()).includes('RELAY-CMD-PASTED')),
+    'Ctrl+C did not copy the selected terminal text');
+  console.log('Right-click paste and Ctrl+C selection copy passed.');
   await page.getByRole('button', { name: 'Find in terminal' }).click();
   await page.getByRole('textbox', { name: 'Find in terminal' }).fill('RELAY-CMD-OK');
   await page.getByText('1 / 1').waitFor();
@@ -482,6 +576,7 @@ try {
   await terminalText(page, 'RELAY-IMPORT-OK');
   await page.screenshot({ path: join(directory, 'imported-terminal.png') });
 
+  await verifyAgentAndKnownHosts(page, remote);
   await passwordRow.dblclick();
   await trust(page, 'Reject');
   await state(page, 'Failed');
@@ -598,7 +693,8 @@ try {
   try {
     if (application) await application.close();
   } finally {
-    if (remote) await remote.close();
+    try { if (remote) await remote.close(); }
+    finally { if (agent) await agent.close(); }
   }
 }
 

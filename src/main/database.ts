@@ -22,6 +22,8 @@ const migrations = [`
   CREATE TABLE snippets (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
   CREATE TABLE terminal_profiles (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
   CREATE TABLE workspace_state (key TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
+`, `
+  UPDATE settings SET data=json_set(data,'$.rightClick','paste') WHERE json_extract(data,'$.rightClick')='menu';
 `];
 
 type ProfileRow = { id: string; folder_id: string | null; data: string; has_secret: number };

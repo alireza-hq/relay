@@ -148,7 +148,7 @@ test('legacy Phase 1 database opens with existing settings, host pins and protec
     const { id, folderId, ...metadata } = input;
     legacy.prepare('INSERT INTO profiles VALUES (?,?,?,?)').run(id, folderId, JSON.stringify(metadata), codec.encrypt('phase one'));
     const { shortcuts: _shortcuts, confirmMultiline: _confirmation, ...settings } = defaults;
-    legacy.prepare('INSERT INTO settings VALUES (1,?)').run(JSON.stringify({ ...settings, sidebarCollapsed: true }));
+    legacy.prepare('INSERT INTO settings VALUES (1,?)').run(JSON.stringify({ ...settings, sidebarCollapsed: true, rightClick: 'menu' }));
     legacy.prepare('INSERT INTO host_keys VALUES (?,?,?,?)').run('127.0.0.1', 22, 'ssh-ed25519', 'AAAA');
   } finally { legacy.close(); }
   const upgraded = new RelayDatabase(path, codec);
@@ -156,6 +156,7 @@ test('legacy Phase 1 database opens with existing settings, host pins and protec
     assert.equal(upgraded.secret(input.id), 'phase one');
     assert.equal(upgraded.hostKeys().length, 1);
     assert.equal(upgraded.readSettings().sidebarCollapsed, true);
+    assert.equal(upgraded.readSettings().rightClick, 'paste');
     assert.equal(upgraded.readSettings().confirmMultiline, true);
     assert.equal(upgraded.workspace(), null);
     assert.deepEqual(upgraded.snippets(), []);

@@ -53,11 +53,23 @@ export function acceptsPrompt(target: Target, prompt: string) {
 }
 
 export async function createAskpass(target: Target, secret: string | undefined, helper: string) {
+  let available = secret ? Buffer.from(secret, 'utf8') : undefined;
+  const clear = () => { available?.fill(0); available = undefined; };
+  return openAskpass(helper, (prompt, hint) => {
+    if (!available || hint || !acceptsPrompt(target, prompt)) return;
+    const reply = available;
+    available = undefined;
+    return reply;
+  }, clear);
+}
+
+export async function openAskpass(helper: string,
+  replyFor: (prompt: string, hint: string) => Buffer | undefined | Promise<Buffer | undefined>,
+  clear = () => {}) {
   const pipe = 'Relay-' + randomBytes(24).toString('hex');
   const token = randomBytes(32).toString('hex');
   const tokenBytes = Buffer.from(token);
   const sockets = new Set<Socket>();
-  let available = secret ? Buffer.from(secret, 'utf8') : undefined;
   const server = createServer(socket => {
     sockets.add(socket);
     socket.on('close', () => sockets.delete(socket));
@@ -67,23 +79,27 @@ export async function createAskpass(target: Target, secret: string | undefined, 
     socket.on('data', chunk => {
       request += chunk.toString('ascii');
       if (request.length > 25000) { socket.destroy(); return; }
-      const [provided, encoded, end] = request.split('\n');
+      const [provided, encoded, hint, end] = request.split('\n');
       if (end === undefined) return;
-      if (available && provided?.length === token.length && encoded && end === ''
-        && timingSafeEqual(Buffer.from(provided), tokenBytes)
-        && acceptsPrompt(target, Buffer.from(encoded, 'base64').toString('utf8'))) {
-        const reply = Buffer.concat([available, Buffer.from('\n')]);
-        available.fill(0);
-        available = undefined;
-        socket.end(reply, () => reply.fill(0));
-      } else {
+      socket.removeAllListeners('data');
+      if (provided?.length !== token.length || !encoded || !/^(?:confirm|none)?$/.test(hint ?? '') || end !== ''
+        || !timingSafeEqual(Buffer.from(provided, 'ascii'), tokenBytes)) {
         socket.end();
+        return;
       }
+      socket.setTimeout(0);
+      void Promise.resolve().then(() => replyFor(Buffer.from(encoded, 'base64').toString('utf8'), hint ?? ''))
+        .then(answer => {
+          if (!answer) { socket.end(); return; }
+          const reply = Buffer.concat([answer, Buffer.from('\n')]);
+          answer.fill(0);
+          if (socket.destroyed) { reply.fill(0); return; }
+          socket.end(reply, () => reply.fill(0));
+        }).catch(() => socket.destroy());
     });
   });
   const close = () => {
-    available?.fill(0);
-    available = undefined;
+    clear();
     tokenBytes.fill(0);
     sockets.forEach(socket => socket.destroy());
     if (server.listening) server.close();

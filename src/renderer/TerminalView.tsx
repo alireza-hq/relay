@@ -100,11 +100,16 @@ export function TerminalView({ id, visible, focused, onFocus, settings, state, r
       if (current.current.copyOnSelect && terminal.hasSelection()) window.relay.copy(terminal.getSelection());
     });
     terminal.attachCustomKeyEventHandler(event => {
-      if (event.type !== 'keydown' || !event.ctrlKey || !event.shiftKey || event.altKey) return true;
+      if (event.type !== 'keydown' || !event.ctrlKey || event.altKey || event.metaKey) return true;
       const key = event.key.toLowerCase();
+      if (key === 'c' && terminal.hasSelection()) {
+        event.preventDefault();
+        window.relay.copy(terminal.getSelection());
+        return false;
+      }
+      if (!event.shiftKey) return true;
       if (!['c', 'v', 'f'].includes(key)) return true;
       event.preventDefault();
-      if (key === 'c' && terminal.hasSelection()) window.relay.copy(terminal.getSelection());
       if (key === 'v') void value(window.relay.paste()).then(pasteText).catch(error);
       if (key === 'f') setSearchOpen(true);
       return false;
@@ -171,10 +176,8 @@ export function TerminalView({ id, visible, focused, onFocus, settings, state, r
       const terminal = term.current;
       if (!terminal) return;
       if (terminal.modes.mouseTrackingMode !== 'none' && !event.shiftKey) return;
-      if (settings.rightClick === 'paste') {
-        if (terminal.hasSelection()) {
-          window.relay.copy(terminal.getSelection()); terminal.clearSelection();
-        } else if (state === 'active') paste();
+      if (settings.rightClick === 'paste' && !event.shiftKey) {
+        if (state === 'active') paste();
         return;
       }
       menu({ x: event.clientX, y: event.clientY, items: [

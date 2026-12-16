@@ -143,7 +143,7 @@ export function SettingsForm({ settings, shells, hostKeys, terminalProfiles, onC
               <div className="form-grid">
                 {numeric('Scrollback lines', 'scrollback', 0, 100000)}
                 <label>Right-click action<select value={draft.rightClick} onChange={event => update('rightClick', event.target.value as Settings['rightClick'])}>
-                  <option value="menu">Open context menu</option><option value="paste">Copy selection or paste</option>
+                  <option value="menu">Open context menu</option><option value="paste">Paste</option>
                 </select></label>
               </div>
               {toggle('Copy on selection', 'copyOnSelect')}

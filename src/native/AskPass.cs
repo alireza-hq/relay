@@ -18,7 +18,8 @@ internal static class AskPass
             {
                 client.Connect(3000);
                 var encoding = new UTF8Encoding(false, true);
-                byte[] request = encoding.GetBytes(token + "\n" + Convert.ToBase64String(encoding.GetBytes(args[0])) + "\n");
+                string hint = Environment.GetEnvironmentVariable("SSH_ASKPASS_PROMPT") ?? "";
+                byte[] request = encoding.GetBytes(token + "\n" + Convert.ToBase64String(encoding.GetBytes(args[0])) + "\n" + hint + "\n");
                 client.Write(request, 0, request.Length);
                 client.Flush();
 

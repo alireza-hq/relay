@@ -6,7 +6,7 @@ Double-click a saved host to connect. Open **Quick connect** in the sidebar or t
 
 Use the host context menu to edit, duplicate, delete, or favorite saved connections. Drag hosts or folders onto a folder to organize them. Drop onto **Saved hosts** to move an item to the top level. Deleting a folder moves its contents one level up.
 
-For agent authentication, load the key into the Windows OpenSSH agent and choose **SSH agent**. Choose **Private key** to select a key file and optionally enter its passphrase. **Test connection** verifies the host and authenticates without opening a remote shell. Verify the SHA-256 host fingerprint independently before trusting a new host. If a changed fingerprint is expected and verified, remove the old pin under **Settings → Trusted hosts** and connect again.
+For agent authentication, load the key into the Windows OpenSSH agent and choose **SSH agent**. Choose **Private key** to select a key file and optionally enter its passphrase. **Test connection** verifies the host and authenticates without opening a remote shell. Relay can use the user’s OpenSSH `~/.ssh/known_hosts` file for hosts without a Relay pin. Verify the SHA-256 host fingerprint independently before trusting a new host. If a changed fingerprint is expected and verified, remove the old pin under **Settings → Trusted hosts**, or update the applicable entry in OpenSSH’s `known_hosts`.
 
 ## Panes and restoration
 
@@ -36,9 +36,11 @@ Open **Snippets** to create, search, favorite, edit, duplicate, and delete comma
 | Manage snippets | Ctrl+Shift+J |
 | Toggle sidebar | Ctrl+Shift+B |
 | Settings | Ctrl+, |
-| Terminal copy, paste, and find | Ctrl+Shift+C / Ctrl+Shift+V / Ctrl+Shift+F |
+| Terminal copy, paste, and find | Ctrl+C with a selection or Ctrl+Shift+C / Ctrl+Shift+V or right-click / Ctrl+Shift+F |
 
 In **Settings → Shortcuts**, select a binding, press the new chord, and save. Clear a binding to send those keys to the terminal. The Ctrl+K default takes precedence over the same shell chord. Relay displays conflicts and keeps terminal copy, paste, and find reserved.
+
+Ctrl+C interrupts the running command when there is no selection. Shift+right-click opens the terminal context menu. **Settings → Terminal** also lets you choose the context menu as the right-click action.
 
 In **Settings → Terminal**, choose **Read Windows Terminal settings**, choose a detected profile, and import it into the settings draft. Relay reads settings and installed font names. Windows Terminal sizes are converted from points to CSS pixels. Adjust weight, line height, and letter spacing under **Font weight and spacing**. Save named appearance presets under **Relay terminal profiles**. Local PowerShell uses its normal startup profile and remote shells provide their own prompts.
 
