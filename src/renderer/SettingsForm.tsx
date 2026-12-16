@@ -1,23 +1,27 @@
 import { useState, type FormEvent } from 'react';
-import { Archive, Computer, Download, Keyboard, KeyRound, LayoutPanelLeft, Palette, Shield, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { Archive, Computer, Download, Highlighter, Keyboard, KeyRound, LayoutPanelLeft, Palette, Shield, SlidersHorizontal, Trash2 } from 'lucide-react';
 import { shortcutActions, type HostKey, type Settings, type Shell, type ShortcutAction, type TerminalProfile } from '../shared/contracts';
 import { appearanceOf, defaultShortcuts, schemes } from '../shared/defaults';
 import { shortcutConflicts, shortcutFor, shortcutLabels, validShortcut } from '../shared/shortcuts';
 import { Confirm, IconButton, message, Modal, value } from './ui';
+import { HighlightSettings, highlightDraftError } from './HighlightSettings';
+import type { HighlightConfig } from '../shared/highlighting';
 
-type Page = 'Terminal' | 'Connections' | 'Workspace' | 'Shortcuts' | 'Backups' | 'Trusted hosts';
+type Page = 'Terminal' | 'Terminal Highlighting' | 'Connections' | 'Workspace' | 'Shortcuts' | 'Backups' | 'Trusted hosts';
 const pages = [
-  { name: 'Terminal', icon: Palette }, { name: 'Connections', icon: SlidersHorizontal },
+  { name: 'Terminal', icon: Palette }, { name: 'Terminal Highlighting', icon: Highlighter }, { name: 'Connections', icon: SlidersHorizontal },
   { name: 'Workspace', icon: LayoutPanelLeft }, { name: 'Shortcuts', icon: Keyboard }, { name: 'Backups', icon: Archive },
   { name: 'Trusted hosts', icon: KeyRound },
 ] as const;
 
-export function SettingsForm({ settings, shells, hostKeys, terminalProfiles, onClose, save, forget, refresh, backup }: {
+export function SettingsForm({ settings, shells, hostKeys, terminalProfiles, highlighting, onClose, save, forget, refresh, backup }: {
   settings: Settings; shells: Shell[]; hostKeys: HostKey[]; onClose: () => void;
   terminalProfiles: TerminalProfile[]; refresh: () => Promise<void>; backup: (mode: 'export' | 'import') => void;
-  save: (settings: Settings) => Promise<void>; forget: (key: HostKey) => Promise<void>;
+  highlighting: HighlightConfig; save: (settings: Settings, highlighting?: HighlightConfig) => Promise<void>; forget: (key: HostKey) => Promise<void>;
 }) {
   const [draft, setDraft] = useState(settings);
+  const [highlightDraft, setHighlightDraft] = useState(highlighting);
+  const [highlightChanged, setHighlightChanged] = useState(false);
   const [page, setPage] = useState<Page>('Terminal');
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
@@ -46,7 +50,13 @@ export function SettingsForm({ settings, shells, hostKeys, terminalProfiles, onC
     event.preventDefault();
     setError('');
     setSaving(true);
-    try { await save(draft); } catch (problem) { setError(message(problem)); } finally { setSaving(false); }
+    try {
+      if (highlightChanged) {
+        const issue = highlightDraftError(highlightDraft);
+        if (issue) { setPage('Terminal Highlighting'); setError(issue); return; }
+      }
+      await save(draft, highlightChanged ? highlightDraft : undefined);
+    } catch (problem) { setError(message(problem)); } finally { setSaving(false); }
   }
 
   async function inspect() {
@@ -148,6 +158,8 @@ export function SettingsForm({ settings, shells, hostKeys, terminalProfiles, onC
               </div>
               {toggle('Copy on selection', 'copyOnSelect')}
             </>}
+            {page === 'Terminal Highlighting' && <HighlightSettings config={highlightDraft} settings={draft}
+              change={config => { setHighlightDraft(config); setHighlightChanged(true); }} />}
             {page === 'Connections' && <>
               <div className="settings-heading"><h3>SSH defaults</h3></div>
               <div className="form-grid">

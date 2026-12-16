@@ -3,11 +3,12 @@ import { build as vite } from 'vite';
 import { copyFile, mkdir } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
-import { makeIcon } from './icon.mjs';
+import { exportRelayIcons } from './icon.mjs';
 
 if (process.platform !== 'win32') throw new Error('Relay builds on Windows.');
 await mkdir('dist/native', { recursive: true });
-await makeIcon('dist/native/relay.ico');
+await exportRelayIcons('dist/brand');
+await copyFile('dist/brand/relay.ico', 'dist/native/relay.ico');
 const windows = process.env.SystemRoot ?? 'C:\\Windows';
 const compiler = join(windows, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
 for (const [source, executable] of [['AskPass.cs', 'relay-askpass.exe'], ['PtyGuard.cs', 'relay-pty-guard.exe']]) {
@@ -25,4 +26,7 @@ await Promise.all([
   }),
   vite(),
 ]);
-await copyFile('dist/native/relay.ico', 'dist/renderer/assets/relay.ico');
+await Promise.all([
+  copyFile('dist/brand/relay.ico', 'dist/renderer/assets/relay.ico'),
+  copyFile('dist/brand/relay-small.svg', 'dist/renderer/assets/relay-small.svg'),
+]);

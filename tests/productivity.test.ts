@@ -82,7 +82,7 @@ test('migrates v1.0.1 library records, preserving credentials and workspace whil
     seed.saveSettings({ ...defaults, fontSize: 17 });
     seed.close();
     const previous = new DatabaseSync(path);
-    previous.exec('ALTER TABLE folders DROP COLUMN position; ALTER TABLE profiles DROP COLUMN position; ALTER TABLE folders DROP COLUMN color; PRAGMA user_version=3;');
+    previous.exec('DROP TABLE highlighting; ALTER TABLE folders DROP COLUMN highlight; ALTER TABLE folders DROP COLUMN position; ALTER TABLE profiles DROP COLUMN position; ALTER TABLE folders DROP COLUMN color; PRAGMA user_version=3;');
     previous.close();
 
     const db = new RelayDatabase(path, codec);

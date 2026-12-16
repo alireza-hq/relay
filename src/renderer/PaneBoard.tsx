@@ -1,6 +1,7 @@
 import { useRef, useState, type PointerEvent, type ReactNode } from 'react';
 import { Maximize2, Minimize2, RotateCw, X } from 'lucide-react';
 import type { Settings, WorkspacePane, WorkspaceTab } from '../shared/contracts';
+import type { HighlightProfile } from '../shared/highlighting';
 import { changeNode, layOut, whole, type Rect } from '../shared/layout';
 import type { PaneRuntime } from './useWorkspace';
 import { IconButton, type MenuState } from './ui';
@@ -12,9 +13,10 @@ const position = (rect: Rect) => ({
   left: rect.left + '%', top: rect.top + '%', width: rect.width + '%', height: rect.height + '%',
 });
 
-export function PaneBoard({ tabs, active, runtime, settings, select, resize, close, maximize, reconnect, context,
+export function PaneBoard({ tabs, active, runtime, settings, highlight, select, resize, close, maximize, reconnect, context,
   register, onSize, menu, error, overlay }: {
   tabs: WorkspaceTab[]; active: string; runtime: Record<string, PaneRuntime>; settings: Settings;
+  highlight: (pane: WorkspacePane) => HighlightProfile | undefined;
   select: (tab: string, pane: string) => void; resize: (tab: string, split: string, ratio: number) => void;
   close: (tab: WorkspaceTab, pane: WorkspacePane) => void; maximize: (tab: WorkspaceTab, pane: WorkspacePane) => void;
   reconnect: (pane: WorkspacePane) => void; context: (tab: WorkspaceTab, pane: WorkspacePane, x: number, y: number) => void;
@@ -83,7 +85,7 @@ export function PaneBoard({ tabs, active, runtime, settings, select, resize, clo
             </header>}
             <div className="pane-content">
               {session ? <TerminalView id={pane.id} visible={visible} focused={visible && selected} onFocus={() => select(tab.id, pane.id)}
-                state={session.state} register={register} onSize={onSize} settings={settings} menu={menu} error={error} />
+                state={session.state} highlight={highlight(pane)} register={register} onSize={onSize} settings={settings} menu={menu} error={error} />
                 : <div className="pane-placeholder">
                   <span>{pane.request.kind === 'empty' ? 'No saved connection' : 'Disconnected'}</span>
                   <button type="button" className="button" onClick={() => reconnect(pane)}>

@@ -1,0 +1,50 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="912" height="364" viewBox="0 0 912 364" role="img" aria-labelledby="title">
+  <title id="title">Relay icon concepts</title>
+  <defs>
+    <symbol id="route" viewBox="0 0 24 24">
+      <rect x="1" y="1" width="22" height="22" rx="5" fill="#141b2d" stroke="#424e70"/>
+      <path d="M12.25 13h3.25l3.75 5.25h-3.5Z" fill="#67e5cd"/>
+      <path fill="#c6ceff" fill-rule="evenodd" d="M6 5.75h7.85L18 9.9v1.2l-4.15 4.15H8.9v3H6Zm2.9 2.9v3.7h3.75l1.85-1.85-1.85-1.85Z"/>
+    </symbol>
+    <symbol id="prompt" viewBox="0 0 24 24">
+      <rect x="1" y="1" width="22" height="22" rx="5" fill="#141b2d" stroke="#424e70"/>
+      <path d="M5.5 6.5h3.3l5.5 5.5-5.5 5.5H5.5L11 12Z" fill="#c6ceff"/>
+      <path d="M14.75 11.5h3.3L20 13.45v2.1l-1.95 1.95h-5.4l4.05-3.95Z" fill="#67e5cd"/>
+    </symbol>
+    <symbol id="switchpoint" viewBox="0 0 24 24">
+      <rect x="1" y="1" width="22" height="22" rx="5" fill="#141b2d" stroke="#424e70"/>
+      <path d="M6 7.5h7.2l4.65 8H21v2.75h-4.75l-4.65-8H6z" fill="#c6ceff"/>
+      <path d="M6 14.5h3.4l4.65-8H20v2.75h-4.35l-4.65 8H6z" fill="#67e5cd"/>
+      <path fill="#c6ceff" d="M4.5 6.25h3.25v5H4.5z"/>
+      <path fill="#67e5cd" d="M4.5 13.25h3.25v5H4.5z"/>
+    </symbol>
+  </defs>
+  <rect width="912" height="364" rx="12" fill="#11141f"/>
+  <g fill="#e1e6f4" font-family="Segoe UI, sans-serif">
+    <text x="32" y="51" font-size="24" font-weight="600">Relay icon concepts</text>
+    <g fill="#191f31">
+      <rect x="32" y="77" width="270" height="256" rx="9"/>
+      <rect x="321" y="77" width="270" height="256" rx="9"/>
+      <rect x="610" y="77" width="270" height="256" rx="9"/>
+    </g>
+    <text x="53" y="109" font-size="17" font-weight="600">Routed R</text>
+    <text x="342" y="109" font-size="17" font-weight="600">Prompt pair</text>
+    <text x="631" y="109" font-size="17" font-weight="600">Switchpoint</text>
+    <use href="#route" x="52" y="126" width="117" height="117"/>
+    <use href="#prompt" x="341" y="126" width="117" height="117"/>
+    <use href="#switchpoint" x="630" y="126" width="117" height="117"/>
+    <use href="#route" x="189" y="152" width="32" height="32"/><use href="#route" x="189" y="201" width="16" height="16"/>
+    <use href="#prompt" x="478" y="152" width="32" height="32"/><use href="#prompt" x="478" y="201" width="16" height="16"/>
+    <use href="#switchpoint" x="767" y="152" width="32" height="32"/><use href="#switchpoint" x="767" y="201" width="16" height="16"/>
+    <g fill="#b0bbd8" font-size="13">
+      <text x="53" y="277">Angular monogram with an outgoing leg.</text>
+      <text x="342" y="277">Two prompt shapes underline motion.</text>
+      <text x="631" y="277">Crossing paths echo a network switch.</text>
+    </g>
+    <g fill="#8997b8" font-size="11">
+      <text x="230" y="173">32 px</text><text x="230" y="213">16 px</text>
+      <text x="519" y="173">32 px</text><text x="519" y="213">16 px</text>
+      <text x="808" y="173">32 px</text><text x="808" y="213">16 px</text>
+    </g>
+  </g>
+</svg>

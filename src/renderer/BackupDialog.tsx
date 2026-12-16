@@ -6,11 +6,12 @@ import { Confirm, message, Modal, value } from './ui';
 const labels: Record<typeof backupSections[number], string> = {
   connections: 'Saved connections', folders: 'Folders', favorites: 'Favorites', snippets: 'Command snippets',
   settings: 'Application settings', terminalProfiles: 'Terminal appearance and profiles',
+  highlighting: 'Terminal highlighting profiles',
   workspace: 'Workspace layout and window position', credentials: 'Saved credentials',
 };
 const base: BackupSections = {
   connections: true, folders: true, favorites: true, snippets: true, settings: true,
-  terminalProfiles: true, workspace: true, credentials: false,
+  terminalProfiles: true, highlighting: true, workspace: true, credentials: false,
 };
 
 export function BackupDialog({ mode, close, applied }: {

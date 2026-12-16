@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent } from 'react';
 import { AlertTriangle, ArrowUpRight, Cable, CircleHelp, Command, Copy, FolderPlus, Maximize2, PanelLeftOpen, Pencil,
   Plus, RotateCw, Search, Server, Settings2, ShieldCheck, Split, Terminal, Unplug, X, Zap } from 'lucide-react';
 import { folderColors, type Folder, type FolderColor, type Profile, type SessionStart, type Settings, type Shell, type Snapshot,
@@ -13,6 +13,8 @@ import { connectionDetail, connectionIcon, folderPalette, optionLabel } from './
 import { Palette, type PaletteItem } from './Palette';
 import { PaneBoard } from './PaneBoard';
 import { SettingsForm } from './SettingsForm';
+import { HighlightAssignment } from './HighlightSettings';
+import { defaultHighlightConfig, resolveHighlightProfile, type HighlightProfile } from '../shared/highlighting';
 import { Sidebar } from './Sidebar';
 import { SnippetManager, snippetScope } from './SnippetManager';
 import { TabBar } from './TabBar';
@@ -21,8 +23,8 @@ import { Confirm, IconButton, Menu, Modal, message, value, type MenuState } from
 
 type TestState = { text: string; waiting: boolean; success?: boolean };
 type Confirmation = { title: string; text: string; label: string; run: () => void };
-type TextEdit = { title: string; label: string; initial: string; save: (text: string, parent: string | null, color: FolderColor) => Promise<void>;
-  folder?: { id?: string; parentId: string | null; color?: FolderColor; colorOnly?: boolean } };
+type TextEdit = { title: string; label: string; initial: string; save: (text: string, parent: string | null, color: FolderColor, highlight?: string) => Promise<void>;
+  folder?: { id?: string; parentId: string | null; color?: FolderColor; colorOnly?: boolean; highlight?: string } };
 
 export function App() {
   const [snapshot, setSnapshot] = useState<Snapshot>();
@@ -92,6 +94,11 @@ export function App() {
   const shells = snapshot?.shells ?? [];
   const profiles = snapshot?.profiles ?? [];
   const folders = snapshot?.folders ?? [];
+  const highlighting = snapshot?.highlighting ?? defaultHighlightConfig;
+  const highlightProfiles = useMemo(() => new Map(snapshot?.profiles.map(profile => [profile.id, profile])), [snapshot?.profiles]);
+  const highlightFolders = useMemo(() => new Map(snapshot?.folders.map(folder => [folder.id, folder])), [snapshot?.folders]);
+  const paneHighlight = (pane: WorkspacePane) => resolveHighlightProfile(highlighting,
+    pane.request.kind === 'saved' ? highlightProfiles.get(pane.request.profileId) : undefined, highlightFolders);
   const displayName = (profile: Profile) => profile.name || profile.host;
 
   function openShell(shell?: Shell, target?: SplitTarget) {
@@ -193,9 +200,9 @@ export function App() {
 
   function editFolder(folder?: Folder, parentId: string | null = null, colorOnly = false) {
     setTextEdit({ title: colorOnly ? 'Folder color' : folder ? 'Edit folder' : 'New folder', label: 'Folder name', initial: folder?.name ?? '',
-      folder: { id: folder?.id, parentId: folder?.parentId ?? parentId, color: folder?.color, colorOnly },
-      save: async (name, parentId, color) => {
-        await value(window.relay.saveFolder({ id: folder?.id ?? crypto.randomUUID(), name, parentId, color }));
+      folder: { id: folder?.id, parentId: folder?.parentId ?? parentId, color: folder?.color, colorOnly, highlight: folder?.highlight },
+      save: async (name, parentId, color, highlight) => {
+        await value(window.relay.saveFolder({ id: folder?.id ?? crypto.randomUUID(), name, parentId, color, highlight }));
         await refresh();
       },
     });
@@ -358,7 +365,7 @@ export function App() {
 
   return <div className="app">
     <header className="titlebar">
-      <span className="brand"><img className="brand-mark" src="./assets/relay.ico" alt="" draggable={false} />Relay</span>
+      <span className="brand"><img className="brand-mark" src="./assets/relay-small.svg" alt="" draggable={false} />Relay</span>
       <IconButton className="title-action" label="Command palette" onClick={() => setPalette('commands')}><Command size={15} /></IconButton>
     </header>
     <div className="work-area">
@@ -391,7 +398,7 @@ export function App() {
           }} close={closeTab} context={tabContext} reorder={reorder} local={() => openShell()} shells={chooseShells} />
         </div>
         <div className="terminal-area">
-          <PaneBoard tabs={tabs} active={activeTab} runtime={workspace.runtime} settings={settings} select={workspace.select}
+          <PaneBoard tabs={tabs} active={activeTab} runtime={workspace.runtime} settings={settings} highlight={paneHighlight} select={workspace.select}
             resize={resizePane} close={closePane} maximize={maximize} reconnect={reconnect} context={paneContext}
             register={workspace.register} onSize={workspace.setSize} menu={setMenu} error={toast} overlay={pane => {
               const draft = drafts[pane.id];
@@ -439,7 +446,7 @@ export function App() {
     {menu && <Menu menu={menu} onClose={clearMenu} />}
     {palette && <Palette title={palette === 'commands' ? 'Command palette' : palette.axis === 'vertical' ? 'Split vertically' : 'Split horizontally'}
       close={() => setPalette(undefined)} items={paletteItems()} />}
-    {editor && <ConnectionForm editor={editor} folders={folders} onClose={dismissEditor}
+    {editor && <ConnectionForm editor={editor} folders={folders} highlighting={highlighting.profiles} onClose={dismissEditor}
       save={async profile => { await value(window.relay.saveProfile(profile)); await refresh(); dismissEditor(); }}
       connect={(target, secret, id) => {
         open(target.name || target.host || 'SSH', { kind: 'quick', target, secret }, undefined, id);
@@ -448,9 +455,12 @@ export function App() {
     {showSnippets && <SnippetManager snippets={snippets} profiles={profiles} folders={folders} refresh={refresh}
       close={() => setShowSnippets(false)} active={activeState?.state === 'active'}
       insert={item => useSnippet(item, false)} execute={item => useSnippet(item, true)} />}
-    {showSettings && <SettingsForm settings={settings} shells={shells} hostKeys={snapshot?.hostKeys ?? []}
+    {showSettings && <SettingsForm settings={settings} shells={shells} hostKeys={snapshot?.hostKeys ?? []} highlighting={highlighting}
       terminalProfiles={snapshot?.terminalProfiles ?? []} refresh={refresh} backup={setBackup}
-      onClose={() => setShowSettings(false)} save={async next => { await saveSettings(next); setShowSettings(false); }}
+      onClose={() => setShowSettings(false)} save={async (next, highlights) => {
+        if (highlights) { await value(window.relay.saveHighlighting(highlights)); await refresh(); }
+        await saveSettings(next); setShowSettings(false);
+      }}
       forget={async key => { await value(window.relay.forgetHost(key.host, key.port)); await refresh(); }} />}
     {backup && <BackupDialog mode={backup} close={() => setBackup(undefined)} applied={(data, preview) => {
       setSnapshot(data);
@@ -459,7 +469,7 @@ export function App() {
       setBackup(undefined);
       setShowSettings(false);
     }} />}
-    {textEdit && <TextEditor edit={textEdit} folders={folders} onClose={() => setTextEdit(undefined)} />}
+    {textEdit && <TextEditor edit={textEdit} folders={folders} highlighting={highlighting.profiles} onClose={() => setTextEdit(undefined)} />}
     {confirm && <Confirm title={confirm.title} text={confirm.text} label={confirm.label} danger onConfirm={() => {
       setConfirm(undefined); confirm.run();
     }} onClose={() => setConfirm(undefined)} />}
@@ -476,7 +486,7 @@ export function App() {
   </div>;
 }
 
-function TextEditor({ edit, folders, onClose }: { edit: TextEdit; folders: Folder[]; onClose: () => void }) {
+function TextEditor({ edit, folders, highlighting, onClose }: { edit: TextEdit; folders: Folder[]; highlighting: HighlightProfile[]; onClose: () => void }) {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
   const [color, setColor] = useState<FolderColor>(edit.folder?.color ?? 'default');
@@ -492,7 +502,8 @@ function TextEditor({ edit, folders, onClose }: { edit: TextEdit; folders: Folde
     if (!name) { setError('Enter a name.'); return; }
     setError(''); setSaving(true);
     const parent = edit.folder?.colorOnly ? edit.folder.parentId : String(fields.get('parent') ?? '') || null;
-    try { await edit.save(name, parent, color); onClose(); }
+    const highlight = edit.folder?.colorOnly ? edit.folder.highlight : String(fields.get('highlight') ?? '') || undefined;
+    try { await edit.save(name, parent, color, highlight); onClose(); }
     catch (problem) { setError(message(problem)); } finally { setSaving(false); }
   }
   return <Modal title={edit.title} onClose={onClose}>
@@ -504,6 +515,7 @@ function TextEditor({ edit, folders, onClose }: { edit: TextEdit; folders: Folde
           {folders.filter(folder => !edit.folder?.id || !isDescendant(folder, edit.folder.id))
             .map(folder => <option key={folder.id} value={folder.id}>{folderPath(folder, folders)}</option>)}
         </select></label>}
+        {edit.folder && !edit.folder.colorOnly && <HighlightAssignment profiles={highlighting} name="highlight" initial={edit.folder.highlight} />}
         {edit.folder && <label>Color<select autoFocus={edit.folder.colorOnly} value={color}
           style={{ color: folderPalette[color] }} onChange={event => setColor(event.target.value as FolderColor)}>
           {folderColors.map(preset => <option key={preset} value={preset}>{optionLabel(preset)}</option>)}

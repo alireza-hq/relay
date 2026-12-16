@@ -4,6 +4,8 @@ import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { ArrowDown, ArrowUp, Clipboard, Copy, Search, X } from 'lucide-react';
 import type { Settings, State } from '../shared/contracts';
+import type { HighlightProfile } from '../shared/highlighting';
+import { TerminalHighlighter } from './TerminalHighlighter';
 import { cleanClipboard, multipleLines } from '../shared/terminal-input';
 import { terminalFontStack, terminalSymbolFont } from '../shared/terminal-font';
 import { Confirm, IconButton, type MenuState, value } from './ui';
@@ -19,8 +21,9 @@ export interface TerminalHandle {
 const colorNames = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white',
   'brightBlack', 'brightRed', 'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite'] as const;
 
-export function TerminalView({ id, visible, focused, onFocus, settings, state, register, onSize, menu, error }: {
+export function TerminalView({ id, visible, focused, onFocus, settings, state, highlight, register, onSize, menu, error }: {
   id: string; visible: boolean; focused: boolean; onFocus: () => void; settings: Settings; state: State;
+  highlight?: HighlightProfile;
   register: (id: string, terminal: TerminalHandle | null) => void;
   onSize: (id: string, cols: number, rows: number) => void;
   menu: (state: MenuState) => void; error: (error: unknown) => void;
@@ -28,6 +31,7 @@ export function TerminalView({ id, visible, focused, onFocus, settings, state, r
   const panel = useRef<HTMLDivElement>(null);
   const searchField = useRef<HTMLInputElement>(null);
   const term = useRef<Terminal>(null);
+  const highlighter = useRef<TerminalHighlighter>(null);
   const scheduleFit = useRef<() => void>(null);
   const addon = useRef<SearchAddon>(null);
   const current = useRef(settings);
@@ -76,6 +80,8 @@ export function TerminalView({ id, visible, focused, onFocus, settings, state, r
     terminal.loadAddon(fitting);
     terminal.loadAddon(search);
     terminal.open(element);
+    const highlighting = new TerminalHighlighter(terminal);
+    highlighter.current = highlighting;
     let frame = 0;
     let active = true;
     const refit = () => {
@@ -157,11 +163,14 @@ export function TerminalView({ id, visible, focused, onFocus, settings, state, r
       scale.removeEventListener('change', scaleChanged);
       scheduleFit.current = null;
       register(id, null);
+      highlighter.current = null;
+      highlighting.dispose();
       term.current = null;
       terminal.dispose();
     };
   }, [id, register, onSize, error]);
 
+  useEffect(() => { highlighter.current?.configure(highlight, visible); }, [highlight, visible, id, register, onSize, error]);
   useEffect(() => {
     if (term.current) renderOptions(term.current);
     if (visible) scheduleFit.current?.();

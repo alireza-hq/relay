@@ -1,6 +1,7 @@
 import { isIP } from 'node:net';
 import { z } from 'zod';
-import { backupSections, deviceTypes, folderColors, shortcutActions, type WorkspaceNode } from '../shared/contracts';
+import { deviceTypes, folderColors, shortcutActions, type WorkspaceNode } from '../shared/contracts';
+import { compileHighlightRule, highlightBuiltIns, highlightContexts, maxHighlightProfiles, maxHighlightRules } from '../shared/highlighting';
 import { shortcutConflicts, validShortcut } from '../shared/shortcuts';
 
 const text = (length: number) => z.string().max(length).refine(value => !value.includes('\0'));
@@ -17,7 +18,35 @@ export const host = z.string().trim().toLowerCase().max(253).refine(value =>
   isIP(value) > 0 || /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.?$/i.test(value),
   'Enter a hostname or an IP address (without brackets).');
 const position = integer(0, 1_000_000_000).optional();
-export const folder = z.strictObject({ id, name: z.string().trim().min(1).max(100), parentId: id.nullable(), color: z.enum(folderColors).optional(), position });
+const highlightId = z.union([z.enum(highlightBuiltIns), id]);
+const highlightSelection = z.union([highlightId, z.literal('off')]);
+const highlightRule = z.strictObject({
+  id: z.string().regex(/^[a-z0-9-]{1,48}$/i), pattern: z.string().min(1).max(192).refine(value => !/[\x00-\x1f\x7f]/.test(value)),
+  mode: z.enum(['literal', 'regex']), enabled: z.boolean(), wholeWord: z.boolean(), caseSensitive: z.boolean(),
+  foreground: color, background: color.optional(), bold: z.boolean(), context: z.enum(highlightContexts).optional(),
+}).superRefine((rule, context) => {
+  try { compileHighlightRule(rule); } catch (error) {
+    context.addIssue({ code: 'custom', path: ['pattern'], message: error instanceof Error ? error.message : 'Invalid pattern.' });
+  }
+});
+const highlightProfile = z.strictObject({
+  id: highlightId, name: z.string().trim().min(1).max(100), enabled: z.boolean(), preserveAnsi: z.boolean(),
+  rules: z.array(highlightRule).max(maxHighlightRules).refine(rules => new Set(rules.map(rule => rule.id)).size === rules.length),
+});
+export const highlightConfig = z.strictObject({
+  global: highlightSelection,
+  devices: z.partialRecord(z.enum(deviceTypes), z.union([highlightSelection, z.literal('global')])),
+  profiles: z.array(highlightProfile).max(maxHighlightProfiles),
+}).refine(value => {
+  const ids = new Set(value.profiles.map(profile => profile.id));
+  return value.profiles.length === ids.size && highlightBuiltIns.every(id => ids.has(id))
+    && (value.global === 'off' || ids.has(value.global))
+    && Object.values(value.devices).every(id => id === 'off' || id === 'global' || ids.has(id));
+}, { message: 'Highlighting profile references or IDs are invalid.' });
+export const folder = z.strictObject({
+  id, name: z.string().trim().min(1).max(100), parentId: id.nullable(), color: z.enum(folderColors).optional(),
+  position, highlight: highlightSelection.optional(),
+});
 export const treeItem = z.strictObject({ id, kind: z.enum(['profile', 'folder']) });
 export const treeDrop = z.strictObject({ parentId: id.nullable(), anchor: treeItem.optional(), side: z.enum(['before', 'after']).optional() })
   .refine(value => Boolean(value.anchor) === Boolean(value.side));
@@ -51,6 +80,7 @@ function checkKeyPath(value: { auth: string; keyPath: string }, context: z.Refin
 }
 export const profile = target.extend({
   id, folderId: id.nullable(), favorite: z.boolean(), notes: text(16000), secret: secret.optional(), position, serial: serial.optional(),
+  highlight: highlightSelection.optional(),
 }).superRefine((value, context) => {
   checkKeyPath(value, context);
   if (value.serial && (value.auth !== 'agent' || value.secret)) context.addIssue({ code: 'custom', message: 'Serial profiles do not use SSH credentials.' });
@@ -91,7 +121,10 @@ export const snippet = z.strictObject({
 export const terminalProfile = z.strictObject({ id, name: z.string().trim().min(1).max(100), appearance });
 export const bounds = z.strictObject({ x: integer(-100000, 100000), y: integer(-100000, 100000),
   width: integer(760, 16000), height: integer(480, 16000), maximized: z.boolean() });
-export const sections = z.record(z.enum(backupSections), z.boolean());
+export const sections = z.strictObject({
+  connections: z.boolean(), folders: z.boolean(), favorites: z.boolean(), snippets: z.boolean(), settings: z.boolean(),
+  terminalProfiles: z.boolean(), workspace: z.boolean(), credentials: z.boolean(), highlighting: z.boolean().optional(),
+});
 export const backupPassword = z.string().min(12).max(1024);
 
 const request = z.discriminatedUnion('kind', [

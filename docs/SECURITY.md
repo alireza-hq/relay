@@ -22,6 +22,8 @@ Format 1 uses AES-256-GCM (128-bit tag), a fresh 96-bit nonce and 128-bit salt, 
 
 The database and encrypted backups protect against offline disclosure according to Windows account security and the backup passphrase. Code running under the same Windows account can interact with that account’s live application and DPAPI access. Treat executable releases, backup files, terminal commands and remote hosts as separate trust decisions.
 
+Terminal keyword rules are validated on save and on backup import. RE2 bounds regex matching without backtracking. The renderer examines xterm buffer cells and decorates a bounded viewport. It leaves terminal input, session transport and clipboard contents independent of highlighting.
+
 ## Release audit
 
 Relay uses a currently supported Electron release. The security review used the [Electron security checklist](https://www.electronjs.org/docs/latest/tutorial/security/) and the [Node.js crypto documentation](https://nodejs.org/api/crypto.html#cryptoscryptpassword-salt-keylen-options-callback). The production npm dependency audit reported no known advisories. The full npm audit still reports moderate transitive advisories in build tooling, including Electron Builder’s glob and JavaScript packaging chains. The Windows NSIS build operates on the checked-out project and verified dependencies. Keep source builds on trusted inputs.

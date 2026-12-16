@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.2.0 · 2026-12-16
+
+- Add terminal keyword highlighting with literal and bounded RE2 matching, whole-word and case controls, ordered rules, foreground and background colors, and bold emphasis.
+- Add Cisco, Linux, and Docker highlighting profiles, custom profiles with live previews, and connection, folder, and device defaults. Switches and routers select Cisco automatically.
+- Preserve native ANSI colors by default and include highlighting profiles and assignments in encrypted configuration backups.
+- Ship the Routed R on the application, Windows executable, installer, and desktop shortcut.
+
 ## 1.1.1 · 2026-12-16
 
 - Evaluate the user's OpenSSH host configuration and use the same negotiation options during fingerprint verification, connection tests, and terminal sessions.

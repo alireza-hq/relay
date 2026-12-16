@@ -24,6 +24,7 @@ const api: RelayApi = {
   deleteSnippet: id => ipcRenderer.invoke('snippet.delete', id),
   saveTerminalProfile: profile => ipcRenderer.invoke('terminalProfile.save', profile),
   deleteTerminalProfile: id => ipcRenderer.invoke('terminalProfile.delete', id),
+  saveHighlighting: config => ipcRenderer.invoke('highlighting.save', config),
   exportBackup: (sections, password) => ipcRenderer.invoke('backup.export', sections, password),
   previewBackup: password => ipcRenderer.invoke('backup.preview', password),
   applyBackup: (token, mode) => ipcRenderer.invoke('backup.apply', token, mode),

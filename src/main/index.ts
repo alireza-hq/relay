@@ -80,7 +80,7 @@ function bind(database: RelayDatabase, manager: Sessions, ssh: SshManager) {
   const snapshot = () => ({
     profiles: database.profiles(), folders: database.folders(), settings: database.readSettings(),
     shells: detected.map(({ id: shellId, label, kind }) => ({ id: shellId, label, kind })), hostKeys: database.hostKeys(),
-    workspace: database.workspace(), snippets: database.snippets(), terminalProfiles: database.terminalProfiles(),
+    workspace: database.workspace(), snippets: database.snippets(), terminalProfiles: database.terminalProfiles(), highlighting: database.highlighting(),
   });
   handle('snapshot', none, snapshot);
   handle('profile.save', z.tuple([schema.profile]), ([profile]) => database.saveProfile(profile));
@@ -98,6 +98,7 @@ function bind(database: RelayDatabase, manager: Sessions, ssh: SshManager) {
   handle('snippet.delete', id, ([value]) => database.deleteSnippet(value));
   handle('terminalProfile.save', z.tuple([schema.terminalProfile]), ([value]) => database.saveTerminalProfile(value));
   handle('terminalProfile.delete', id, ([value]) => database.deleteTerminalProfile(value));
+  handle('highlighting.save', z.tuple([schema.highlightConfig]), ([config]) => database.saveHighlighting(config));
   handle('backup.export', z.tuple([schema.sections, schema.backupPassword]), ([sections, password]) => {
     if (!window) return false;
     return backups.export(window, sections, password);
@@ -163,7 +164,7 @@ async function start() {
   protocol.handle('relay', request => {
     const url = new URL(request.url);
     if (request.method !== 'GET' || url.host !== 'app' || url.username || url.password || url.search
-      || (url.pathname !== '/index.html' && url.pathname !== '/assets/relay.ico'
+      || (url.pathname !== '/index.html' && url.pathname !== '/assets/relay.ico' && url.pathname !== '/assets/relay-small.svg'
         && !/^\/assets\/[a-z\d_.-]+\.(?:js|css|ttf)$/i.test(url.pathname))) {
       return new Response(null, { status: 404 });
     }

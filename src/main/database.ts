@@ -2,6 +2,7 @@ import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
 import type { Folder, HostKey, Profile, ProfileInput, Settings, Snippet, TerminalProfile, TreeDrop, TreeItem, Workspace } from '../shared/contracts';
 import { defaults } from '../shared/defaults';
+import { defaultHighlightConfig, type HighlightConfig } from '../shared/highlighting';
 import type { CredentialService } from './credentials';
 import { RelayError } from './errors';
 import { settings as settingsSchema, workspace as workspaceSchema } from './schema';
@@ -32,6 +33,9 @@ const migrations = [`
     UPDATE folders SET position=(SELECT position FROM ranked WHERE ranked.id=folders.id);
   WITH ranked AS (SELECT id,row_number() OVER (ORDER BY json_extract(data,'$.name') COLLATE NOCASE,id) AS position FROM profiles)
     UPDATE profiles SET position=(SELECT position FROM ranked WHERE ranked.id=profiles.id)+(SELECT count(*) FROM folders);
+`, `
+  ALTER TABLE folders ADD COLUMN highlight TEXT;
+  CREATE TABLE highlighting (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL) STRICT;
 `];
 
 type ProfileRow = { id: string; folder_id: string | null; position: number; data: string; has_secret: number };
@@ -133,8 +137,10 @@ export class RelayDatabase {
     this.db.prepare("UPDATE profiles SET data=json_set(data,'$.favorite',json(?)) WHERE id=?").run(String(favorite), id);
   }
 
-  folders() {
-    return this.db.prepare('SELECT id,name,parent_id AS parentId,color,position FROM folders ORDER BY name COLLATE NOCASE').all() as unknown as Folder[];
+  folders(): Folder[] {
+    const rows = this.db.prepare('SELECT id,name,parent_id AS parentId,color,position,highlight FROM folders ORDER BY name COLLATE NOCASE')
+      .all() as unknown as (Omit<Folder, 'highlight'> & { highlight: string | null })[];
+    return rows.map(({ highlight, ...folder }) => highlight === null ? folder : { ...folder, highlight });
   }
 
   private nextPosition() {
@@ -182,10 +188,11 @@ export class RelayDatabase {
         throw new RelayError('folder_cycle', 'A folder cannot be moved inside itself or one of its subfolders.');
       }
       const current = this.db.prepare('SELECT parent_id,position,color FROM folders WHERE id=?').get(folder.id);
-      this.db.prepare(`INSERT INTO folders (id,name,parent_id,color,position) VALUES (?,?,?,?,?)
-        ON CONFLICT(id) DO UPDATE SET name=excluded.name,parent_id=excluded.parent_id,color=excluded.color,position=excluded.position`)
+      this.db.prepare(`INSERT INTO folders (id,name,parent_id,color,position,highlight) VALUES (?,?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET name=excluded.name,parent_id=excluded.parent_id,color=excluded.color,
+          position=excluded.position,highlight=excluded.highlight`)
         .run(folder.id, folder.name, folder.parentId, folder.color ?? current?.color ?? 'default',
-          current?.parent_id === folder.parentId ? current.position ?? 0 : folder.position ?? this.nextPosition());
+          current?.parent_id === folder.parentId ? current.position ?? 0 : folder.position ?? this.nextPosition(), folder.highlight ?? null);
       return folder;
     });
   }
@@ -204,6 +211,21 @@ export class RelayDatabase {
   readSettings(): Settings {
     const row = this.db.prepare('SELECT data FROM settings WHERE id=1').get() as { data: string } | undefined;
     return row ? settingsSchema.parse({ ...defaults, ...JSON.parse(row.data) }) : defaults;
+  }
+  highlighting(): HighlightConfig {
+    const row = this.db.prepare('SELECT data FROM highlighting WHERE id=1').get() as { data: string } | undefined;
+    return row ? JSON.parse(row.data) as HighlightConfig : defaultHighlightConfig;
+  }
+
+  saveHighlighting(config: HighlightConfig) {
+    this.transaction(() => {
+      this.db.prepare('INSERT INTO highlighting (id,data) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')
+        .run(JSON.stringify(config));
+      const keep = JSON.stringify(['off', ...config.profiles.map(profile => profile.id)]);
+      this.db.prepare('UPDATE folders SET highlight=NULL WHERE highlight NOT IN (SELECT value FROM json_each(?))').run(keep);
+      this.db.prepare(`UPDATE profiles SET data=json_remove(data,'$.highlight')
+        WHERE json_extract(data,'$.highlight') NOT IN (SELECT value FROM json_each(?))`).run(keep);
+    });
   }
   saveSettings(settings: Settings) {
     this.db.prepare('INSERT INTO settings (id,data) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')

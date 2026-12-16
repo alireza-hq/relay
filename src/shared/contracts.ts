@@ -1,3 +1,5 @@
+import type { HighlightConfig } from './highlighting';
+
 export type Auth = 'agent' | 'password' | 'key' | 'keyboard';
 export type SshCompatibility = { mode: 'config' | 'modern' | 'cisco' }
   | { mode: 'custom'; kex?: string; hostKey?: string; mac?: string };
@@ -65,6 +67,7 @@ export interface Target {
 }
 
 export interface Profile extends Target {
+  highlight?: string;
   serial?: SerialSettings;
   position?: number;
   id: string;
@@ -75,7 +78,7 @@ export interface Profile extends Target {
 }
 
 export type ProfileInput = Omit<Profile, 'hasSecret'> & { secret?: string };
-export interface Folder { id: string; name: string; parentId: string | null; color?: FolderColor; position?: number }
+export interface Folder { id: string; name: string; parentId: string | null; color?: FolderColor; position?: number; highlight?: string }
 export interface Shell { id: string; label: string; kind: 'pwsh' | 'powershell' | 'cmd' | 'wsl' }
 export interface HostKey { host: string; port: number; type: string; fingerprint: string }
 export interface TrustRequest extends HostKey { id: string }
@@ -119,12 +122,12 @@ export interface Snippet {
 export type Appearance = Pick<Settings, 'fontFamily' | 'fontSize' | 'fontWeight' | 'lineHeight' | 'letterSpacing'
   | 'scheme' | 'cursor' | 'cursorBlink' | 'opacity'>;
 export interface TerminalProfile { id: string; name: string; appearance: Appearance }
-export const backupSections = ['connections', 'folders', 'favorites', 'snippets', 'settings', 'terminalProfiles', 'workspace', 'credentials'] as const;
-export type BackupSections = Record<typeof backupSections[number], boolean>;
+export const backupSections = ['connections', 'folders', 'favorites', 'snippets', 'settings', 'terminalProfiles', 'highlighting', 'workspace', 'credentials'] as const;
+export type BackupSections = Record<Exclude<typeof backupSections[number], 'highlighting'>, boolean> & { highlighting?: boolean };
 export interface BackupPreview {
   token: string;
   sections: BackupSections;
-  counts: { folders: number; connections: number; snippets: number; terminalProfiles: number; tabs: number; credentials: number };
+  counts: { folders: number; connections: number; snippets: number; terminalProfiles: number; highlighting?: number; tabs: number; credentials: number };
   duplicates: { folders: number; connections: number; snippets: number; terminalProfiles: number };
 }
 
@@ -143,6 +146,7 @@ export interface Snapshot {
   workspace: Workspace | null;
   snippets: Snippet[];
   terminalProfiles: TerminalProfile[];
+  highlighting: HighlightConfig;
 }
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } };
@@ -165,6 +169,7 @@ export interface RelayApi {
   deleteSnippet: Call<void, [string]>;
   saveTerminalProfile: Call<TerminalProfile, [TerminalProfile]>;
   deleteTerminalProfile: Call<void, [string]>;
+  saveHighlighting: Call<void, [HighlightConfig]>;
   exportBackup: Call<boolean, [BackupSections, string]>;
   previewBackup: Call<BackupPreview | null, [string]>;
   applyBackup: Call<Snapshot, [string, 'merge' | 'replace']>;

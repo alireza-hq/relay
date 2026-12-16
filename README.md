@@ -1,10 +1,10 @@
 # Relay
 
-Relay is a Windows x64 workspace for OpenSSH, serial consoles, PowerShell, Command Prompt, and WSL. Version 1.1.0 adds manual connection ordering, colored folders, device types, and network-equipment console support alongside split panes, snippets, workspace restoration, and encrypted backups.
+Relay is a Windows x64 workspace for OpenSSH, serial consoles, PowerShell, Command Prompt, and WSL. It includes an organized connection library, split panes, snippets, workspace restoration, and encrypted backups. Version 1.2.0 adds configurable keyword highlighting with Cisco, Linux, and Docker profiles.
 
 ## Run on Windows
 
-Run `release\v1.1.1\Relay Setup 1.1.1.exe` or open `release\v1.1.1\win-unpacked\Relay.exe`. The builds are unsigned. The installer keeps Relay’s existing data directory and can upgrade v1.1.0 in place.
+Run `release\v1.2.0\Relay Setup 1.2.0.exe` or open `release\v1.2.0\win-unpacked\Relay.exe`. The builds are unsigned. The installer keeps Relay’s existing data directory and can upgrade v1.1.1 in place.
 
 Use Windows x64 with ConPTY and Windows OpenSSH Client 9.5 or later. PowerShell 7 and WSL are optional. See the [user guide](docs/USER-GUIDE.md), [security model](docs/SECURITY.md), and [changelog](CHANGELOG.md).
 
@@ -18,7 +18,7 @@ npm.cmd run dev
 npm.cmd run package
 ```
 
-`npm.cmd start` launches an existing build. Packaging creates the installer, the unpacked executable and resources, and `release\v1.1.1\SHA256SUMS.txt`. Compare the installer hash with `Get-FileHash 'release\v1.1.1\Relay Setup 1.1.1.exe' -Algorithm SHA256`.
+`npm.cmd start` launches an existing build. Packaging creates the installer, the unpacked executable and resources, and `release\v1.2.0\SHA256SUMS.txt`. Compare the installer hash with `Get-FileHash 'release\v1.2.0\Relay Setup 1.2.0.exe' -Algorithm SHA256`.
 
 ## Verify
 
@@ -28,6 +28,7 @@ npm.cmd test
 npm.cmd run build
 npm.cmd run test:e2e
 node tests/legacy-ssh.e2e.mjs
+node tests/highlighting.e2e.mjs
 node tests/shutdown.e2e.mjs
 node tests/performance.mjs
 ```

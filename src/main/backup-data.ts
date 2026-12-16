@@ -14,6 +14,7 @@ const payload = z.strictObject({
   snippets: z.array(schema.snippet).max(2048).optional(),
   settings: schema.settings.optional(),
   terminalProfiles: z.array(schema.terminalProfile).max(256).optional(),
+  highlighting: schema.highlightConfig.optional(),
   activeAppearance: schema.appearance.optional(),
   workspace: schema.workspace.nullable().optional(),
   window: schema.bounds.optional(),
@@ -50,6 +51,7 @@ export function validateBackup(input: unknown): Payload {
     }
   }
   if (data.sections.settings !== Boolean(data.settings) || data.sections.terminalProfiles !== Boolean(data.activeAppearance)
+    || Boolean(data.sections.highlighting) !== Boolean(data.highlighting)
     || data.sections.workspace !== (data.workspace !== undefined) || (!data.sections.workspace && data.window)
     || (data.sections.credentials && !data.sections.connections)
     || data.connections?.some(profile => profile.secret !== undefined
@@ -80,6 +82,7 @@ export function collectBackup(db: RelayDatabase, sections: BackupSections): Payl
     snippets: sections.snippets ? db.snippets().map(item => ({ ...item, favorite: sections.favorites && item.favorite })) : undefined,
     settings: sections.settings ? { ...settings, ...(!sections.terminalProfiles && neutralAppearance) } : undefined,
     terminalProfiles: sections.terminalProfiles ? db.terminalProfiles() : undefined,
+    highlighting: sections.highlighting ? db.highlighting() : undefined,
     activeAppearance: sections.terminalProfiles ? activeAppearance : undefined,
     workspace: sections.workspace ? db.workspace() : undefined,
     window: sections.workspace ? window : undefined,
@@ -101,6 +104,27 @@ function plan(db: RelayDatabase, data: Payload, mode: 'merge' | 'replace') {
   const duplicates = { folders: 0, connections: 0, snippets: 0, terminalProfiles: 0 };
   const indexes = new Map<Collection, Map<string, string>>();
   const incoming = new Map<Collection, Map<string, string>>();
+  const currentHighlights = db.highlighting();
+  const highlighting = mode === 'replace' && data.highlighting ? data.highlighting : {
+    ...currentHighlights, profiles: [...currentHighlights.profiles],
+  };
+  const highlightIds = new Map<string, string>();
+  const validHighlights = new Set(highlighting.profiles.map(profile => profile.id));
+  if (mode === 'merge' && data.highlighting) for (const profile of data.highlighting.profiles) {
+    if (validHighlights.has(profile.id)) {
+      const local = highlighting.profiles.find(item => item.id === profile.id);
+      if (schema.id.safeParse(profile.id).success && JSON.stringify(local) !== JSON.stringify(profile)) {
+        const id = randomUUID();
+        highlightIds.set(profile.id, id);
+        validHighlights.add(id);
+        highlighting.profiles.push({ ...profile, id });
+      }
+    } else {
+      validHighlights.add(profile.id);
+      highlighting.profiles.push(profile);
+    }
+  }
+  const remapHighlight = (id?: string) => id ? highlightIds.get(id) ?? (id === 'off' || validHighlights.has(id) ? id : undefined) : undefined;
   function prepare<T extends { id: string }>(key: Collection, records: T[], describe: (item: T) => string) {
     const local = mode === 'replace' && data.sections[key] ? [] : records;
     const ids = new Map(local.map(item => [item.id, describe(item)]));
@@ -123,7 +147,7 @@ function plan(db: RelayDatabase, data: Payload, mode: 'merge' | 'replace') {
   const folderKey = (folder: Folder) => JSON.stringify([folder.parentId, folder.name.toLowerCase()]);
   const folderId = prepare('folders', db.folders(), folderKey);
   const folders = folderOrder(data.folders ?? []).flatMap(folder => {
-    const item = { ...folder, parentId: remap('folders', folder.parentId) };
+    const item = { ...folder, parentId: remap('folders', folder.parentId), highlight: remapHighlight(folder.highlight) };
     const resolution = folderId(folder.id, folderKey(item));
     return resolution.duplicate ? [] : [{ ...item, id: resolution.id }];
   });
@@ -132,7 +156,7 @@ function plan(db: RelayDatabase, data: Payload, mode: 'merge' | 'replace') {
   const connectionId = prepare('connections', existingProfiles, connectionKey);
   const credentialAdditions: ProfileInput[] = [];
   const connections = (data.connections ?? []).flatMap(profile => {
-    const item = { ...profile, folderId: remap('folders', profile.folderId) };
+    const item = { ...profile, folderId: remap('folders', profile.folderId), highlight: remapHighlight(profile.highlight) };
     const resolution = connectionId(profile.id, connectionKey(item));
     if (resolution.duplicate && item.secret) {
       const existing = existingProfiles.find(profile => profile.id === resolution.id);
@@ -184,7 +208,7 @@ function plan(db: RelayDatabase, data: Payload, mode: 'merge' | 'replace') {
     };
   }
 
-  return { folders, connections, snippets, terminalProfiles, duplicates, credentialAdditions, mapWorkspace,
+  return { folders, connections, snippets, terminalProfiles, highlighting, duplicates, credentialAdditions, mapWorkspace,
     mapFolder: (id: string | null) => remap('folders', id) };
 }
 
@@ -194,6 +218,7 @@ export function previewBackup(db: RelayDatabase, data: Payload, token: string): 
     counts: {
       folders: data.folders?.length ?? 0, connections: data.connections?.length ?? 0,
       snippets: data.snippets?.length ?? 0, terminalProfiles: data.terminalProfiles?.length ?? 0,
+      highlighting: data.highlighting?.profiles.length ?? 0,
       tabs: data.workspace?.tabs.length ?? 0, credentials: data.connections?.filter(item => item.secret).length ?? 0,
     },
   };
@@ -206,6 +231,11 @@ export function importBackup(db: RelayDatabase, data: Payload, mode: 'merge' | '
     const previousProfiles = db.profiles();
     const previousSnippets = db.snippets();
     const changes = plan(db, data, mode);
+    if (data.highlighting) {
+      const validated = schema.highlightConfig.safeParse(changes.highlighting);
+      if (!validated.success) throw new RelayError('highlight_limit', 'This backup would exceed the highlighting profile limit.');
+      db.saveHighlighting(validated.data);
+    }
     if (mode === 'replace') {
       if (data.sections.connections) {
         const retained = new Set(changes.connections.map(profile => profile.id));

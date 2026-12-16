@@ -4,13 +4,16 @@ import { blankTarget } from '../shared/defaults';
 import { deviceTypes, type Folder, type Profile, type ProfileInput, type SerialSettings, type SshCompatibility, type Target } from '../shared/contracts';
 import { message, Modal, value } from './ui';
 import { optionLabel } from './connection-display';
+import { HighlightAssignment } from './HighlightSettings';
+import type { HighlightProfile } from '../shared/highlighting';
 
 export type Editor = { kind: 'profile'; profile?: Profile; folderId?: string | null }
   | { kind: 'quick'; target?: Target; reconnectId?: string };
 
-export function ConnectionForm({ editor, folders, onClose, save, connect, test, testState }: {
+export function ConnectionForm({ editor, folders, highlighting, onClose, save, connect, test, testState }: {
   editor: Editor;
   folders: Folder[];
+  highlighting: HighlightProfile[];
   onClose: () => void;
   save: (profile: ProfileInput) => Promise<void>;
   connect: (target: Target, secret?: string, reconnectId?: string) => void;
@@ -70,7 +73,7 @@ export function ConnectionForm({ editor, folders, onClose, save, connect, test, 
     try {
       await save({
         ...target, id: profile?.id ?? crypto.randomUUID(), folderId: get('folder') || null,
-        favorite: get('favorite') === 'on', notes: get('notes'), secret, serial: serialConfig,
+        favorite: get('favorite') === 'on', notes: get('notes'), secret, serial: serialConfig, highlight: get('highlight') || undefined,
       });
     } catch (problem) {
       setError(message(problem));
@@ -123,6 +126,7 @@ export function ConnectionForm({ editor, folders, onClose, save, connect, test, 
           </select></label>
           <label className="checkbox aligned"><input type="checkbox" name="favorite" defaultChecked={profile?.favorite} /> Add to favorites</label>
         </div>}
+        {!quick && <HighlightAssignment profiles={highlighting} name="highlight" initial={profile?.highlight} />}
         {!serial && <details open={Boolean(source.compatibility || source.initialDirectory || source.initialCommand || source.timeout || source.keepalive !== null || profile?.notes)}>
           <summary>Advanced options</summary>
           <div className="detail-fields">

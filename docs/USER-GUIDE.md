@@ -61,3 +61,13 @@ Use **Settings → Backups** to choose export sections. Including stored credent
 To import, enter the backup password and choose the file. The preview shows section counts and merge duplicates. **Merge** keeps existing duplicates and can supply missing credentials for matching connections. **Replace** overwrites the included sections. Importing connections or workspace layout closes active terminal sessions. Standalone layout and snippet backups reconnect references by ID where the destination already has the referenced records. Missing session references become quick-connect placeholders, and missing snippet scopes become global.
 
 The Windows installer uses the same application identity and data directory as Phase 1. Quit Relay before installing an upgrade and keep an encrypted backup if you want to migrate the workspace to another machine.
+
+## Terminal highlighting
+
+Open **Settings → Terminal Highlighting** to edit the Cisco, Linux, and Docker profiles or create your own. The first matching rule takes priority when ranges overlap. The live preview shows how rules apply to sample output. Each rule can match literal text or an RE2 expression, respect case or whole-word boundaries, and add foreground color, background color, or bold emphasis. RE2 supports patterns such as `error|failed` and `[0-9]+`, with bounded matching and syntax validation. Backreferences and lookaround are outside its syntax.
+
+Set **Terminal highlighting** when editing a saved connection or folder. Relay checks the connection first, then the closest parent folder with an assignment, then the device type, then the global default. **Disabled** stops inheritance, as does selecting a disabled profile. Switches and routers use Cisco automatically unless an assignment overrides it. Other devices and local terminals use the global default, which starts disabled. **Device defaults → Use global default** bypasses a device’s automatic profile.
+
+**Preserve ANSI colors** is enabled in the built-in profiles. Highlighting applies to the rendered viewport, including scrollback when you scroll to it. Full-screen alternate-buffer applications keep their own presentation. Copy, search, command input, and remote output use the original terminal contents.
+
+Select **Terminal highlighting profiles** in an encrypted export to include the rules and global and device defaults. Connection and folder assignments travel with those sections. Merge keeps local defaults and built-in edits. Replace applies the imported defaults and profiles when that section is selected.
