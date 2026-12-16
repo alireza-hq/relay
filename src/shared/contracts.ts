@@ -1,4 +1,13 @@
-export type Auth = 'agent' | 'password' | 'key';
+export type Auth = 'agent' | 'password' | 'key' | 'keyboard';
+export const deviceTypes = ['server', 'switch', 'router', 'firewall', 'other'] as const;
+export const folderColors = ['default', 'blue', 'green', 'yellow', 'orange', 'red', 'purple', 'cyan', 'gray'] as const;
+export type FolderColor = typeof folderColors[number];
+export interface SerialSettings {
+  path: string; baudRate: number; dataBits: 5 | 6 | 7 | 8; parity: 'none' | 'even' | 'odd' | 'mark' | 'space';
+  stopBits: 1 | 1.5 | 2; flowControl: 'none' | 'hardware' | 'software';
+}
+export type TreeItem = { kind: 'profile' | 'folder'; id: string };
+export interface TreeDrop { parentId: string | null; anchor?: TreeItem; side?: 'before' | 'after' }
 export type Cursor = 'block' | 'bar' | 'underline';
 
 export interface Scheme {
@@ -11,6 +20,7 @@ export interface Scheme {
 }
 
 export interface Settings {
+  connectionSort?: 'manual' | 'alphabetical';
   confirmMultiline: boolean;
   shortcuts: Shortcuts;
   defaultShell: string;
@@ -36,6 +46,8 @@ export interface Settings {
 }
 
 export interface Target {
+  deviceType?: typeof deviceTypes[number];
+  startupMode?: 'none' | 'posix';
   name: string;
   host: string;
   port: number;
@@ -50,6 +62,8 @@ export interface Target {
 }
 
 export interface Profile extends Target {
+  serial?: SerialSettings;
+  position?: number;
   id: string;
   folderId: string | null;
   favorite: boolean;
@@ -58,7 +72,7 @@ export interface Profile extends Target {
 }
 
 export type ProfileInput = Omit<Profile, 'hasSecret'> & { secret?: string };
-export interface Folder { id: string; name: string; parentId: string | null }
+export interface Folder { id: string; name: string; parentId: string | null; color?: FolderColor; position?: number }
 export interface Shell { id: string; label: string; kind: 'pwsh' | 'powershell' | 'cmd' | 'wsl' }
 export interface HostKey { host: string; port: number; type: string; fingerprint: string }
 export interface TrustRequest extends HostKey { id: string }
@@ -137,6 +151,8 @@ export interface RelayApi {
   deleteProfile: Call<void, [string]>;
   duplicateProfile: Call<Profile, [string]>;
   moveProfile: Call<void, [string, string | null]>;
+  moveTreeItem: Call<void, [TreeItem, TreeDrop]>;
+  listSerialPorts: Call<string[]>;
   favorite: Call<void, [string, boolean]>;
   saveFolder: Call<Folder, [Folder]>;
   deleteFolder: Call<void, [string]>;

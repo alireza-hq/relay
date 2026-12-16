@@ -44,8 +44,9 @@ try {
     .split(/\r?\n/).map(line => line.trim()).find(name => name && !name.startsWith('docker-'));
 } catch { /* Optional WSL coverage. */ }
 
-function fixture(privateKey, port = 0) {
-  const metrics = { attempts: [], channels: 0, executions: 0, resizes: 0 };
+function fixture(privateKey, port = 0, equipment = false) {
+  const metrics = { attempts: [], channels: 0, executions: 0, resizes: 0, interrupts: 0, pages: 0 };
+  const methods = equipment ? ['password', 'keyboard-interactive'] : ['password', 'publickey'];
   const clients = new Set();
   const terminals = new Set();
   const stop = terminal => {
@@ -61,10 +62,18 @@ function fixture(privateKey, port = 0) {
     });
     client.on('error', () => {});
     client.on('authentication', context => {
-      if (context.username !== username) { context.reject(['password', 'publickey']); return; }
+      if (context.username !== username) { context.reject(methods); return; }
       if (context.method === 'password') {
         metrics.attempts.push('password');
         if (context.password === password) { context.accept(); return; }
+      }
+      if (equipment && context.method === 'keyboard-interactive') {
+        metrics.attempts.push('keyboard-interactive');
+        context.prompt([{ prompt: 'Equipment fixture passcode: ', echo: false }], answers => {
+          if (answers[0] === 'fixture-passcode') context.accept();
+          else context.reject(methods);
+        });
+        return;
       }
       if (context.method === 'publickey' && allowedKey.type === context.key.algo && allowedKey.getPublicSSH().equals(context.key.data)) {
         if (!context.signature || allowedKey.verify(context.blob, context.signature, context.hashAlgo) === true) {
@@ -72,7 +81,7 @@ function fixture(privateKey, port = 0) {
           context.accept(); return;
         }
       }
-      context.reject(['password', 'publickey']);
+      context.reject(methods);
     });
     client.on('ready', () => client.on('session', accept => {
       const session = accept();
@@ -91,6 +100,33 @@ function fixture(privateKey, port = 0) {
         const channel = acceptChannel();
         metrics.channels++;
         if (command) metrics.executions++;
+        if (equipment) {
+          let paging = false;
+          let input = '';
+          channel.write('\x1b[32mEQUIPMENT-CLI\x1b[0m\r\nrouter# ');
+          channel.on('data', chunk => {
+            for (const byte of chunk) {
+              if (byte === 3) {
+                metrics.interrupts++;
+                input = '';
+                paging = false;
+                channel.write('^C\r\nrouter# ');
+              } else if (paging && byte === 32) {
+                paging = false;
+                metrics.pages++;
+                channel.write('\r\x1b[Kinterface Ethernet2 up\r\nrouter# ');
+              } else if (byte === 13 || byte === 10) {
+                if (input === 'show interfaces') {
+                  paging = true;
+                  channel.write('\r\ninterface Ethernet1 up\r\n--More--');
+                }
+                input = '';
+              } else input += String.fromCharCode(byte);
+            }
+          });
+          channel.on('error', () => {});
+          return;
+        }
         const args = distro ? ['--distribution', distro, '--exec', 'bash', '--noprofile', '--norc',
           ...(command ? ['-c', command] : ['-i'])] : [];
         terminal = spawnPty(distro ? wsl : cmd, args, {
@@ -111,7 +147,10 @@ function fixture(privateKey, port = 0) {
         channel.on('close', () => stop(channelTerminal));
       };
       session.on('shell', acceptChannel => open(acceptChannel));
-      session.on('exec', (acceptChannel, _reject, info) => open(acceptChannel, info.command));
+      session.on('exec', (acceptChannel, reject, info) => {
+        if (equipment) { metrics.executions++; reject(); }
+        else open(acceptChannel, info.command);
+      });
     }));
   });
   return new Promise((resolve, reject) => {
@@ -452,6 +491,7 @@ async function recordProfile(page, port, name, auth, initial = false) {
 let application;
 let remote;
 let agent;
+let equipment;
 try {
   remote = await fixture(hostKeys[0].private);
   agent = await isolatedAgent();
@@ -688,12 +728,145 @@ try {
   await page.getByRole('alertdialog', { name: 'Delete connection?' }).getByRole('button', { name: 'Delete connection' }).click();
   await page.getByRole('button', { name: /^Key host/ }).waitFor({ state: 'hidden' });
   console.log('Nested folders, drag-and-drop, favorites, restart persistence, DPAPI ciphertext, changed-key blocking, and deletion passed');
+
+  equipment = await fixture(hostKeys[0].private, 0, true);
+  for (const [label, auth, device] of [['Test router', 'keyboard', 'router'], ['Test switch', 'password', 'switch']]) {
+    await page.getByRole('button', { name: 'New connection', exact: true }).click();
+    const form = page.getByRole('dialog', { name: 'New connection' });
+    await form.getByLabel('Display name').fill(label);
+    await form.getByLabel('Device type').selectOption(device);
+    await form.getByLabel('Host', { exact: true }).fill('127.0.0.1');
+    await form.getByLabel('Port', { exact: true }).fill(String(equipment.port));
+    await form.getByLabel('Username').fill(username);
+    await form.getByLabel('Authentication').selectOption(auth);
+    if (auth === 'password') await form.getByLabel('Password', { exact: true }).fill(password);
+    await form.getByRole('button', { name: 'Save connection' }).click();
+    await form.waitFor({ state: 'hidden' });
+    const connection = page.getByRole('button', { name: new RegExp('^' + label) });
+    await connection.locator('svg[data-device="' + device + '"]').waitFor();
+    await connection.dblclick();
+    if (auth === 'keyboard') {
+      await trust(page);
+      await terminalText(page, 'Equipment fixture passcode:');
+      await terminalCommand(page, 'fixture-passcode');
+    }
+    await state(page, 'Connected');
+    await terminalText(page, 'EQUIPMENT-CLI');
+    await terminalText(page, 'router#');
+    await terminalCommand(page, 'show interfaces');
+    await terminalText(page, '--More--');
+    await page.keyboard.press('Space');
+    await terminalText(page, 'Ethernet2 up');
+    await page.keyboard.press('Control+c');
+    await until(() => equipment.metrics.interrupts === (auth === 'keyboard' ? 1 : 2), 'CLI did not receive Ctrl+C');
+    await application.evaluate(({ BrowserWindow }, width) => BrowserWindow.getAllWindows()[0].setSize(width, 770), auth === 'keyboard' ? 1040 : 1350);
+    await until(() => equipment.metrics.resizes >= (auth === 'keyboard' ? 1 : 2), 'No SSH window-change request received');
+  }
+  assert.deepEqual(equipment.metrics.attempts, ['keyboard-interactive', 'password']);
+  assert.equal(equipment.metrics.pages, 2);
+  assert.equal(equipment.metrics.executions, 0);
+  console.log('Controlled non-POSIX SSH CLI: native keyboard-interactive and password authentication, ANSI, prompts, pagination, Ctrl+C and resizing passed');
+
+  const folderButton = name => page.getByRole('button', { name, exact: true });
+  for (const [name, color] of [['Bench', 'blue'], ['Lab', 'default']]) {
+    await page.getByRole('button', { name: 'New folder', exact: true }).click();
+    await page.getByLabel('Folder name').fill(name);
+    await page.getByLabel('Color').selectOption(color);
+    await page.getByRole('button', { name: 'Save', exact: true }).click();
+    await folderButton(name).waitFor();
+  }
+  await folderButton('Options for folder Lab').click();
+  await openMenu(page, 'Folder color…');
+  await page.getByRole('dialog', { name: 'Folder color' }).getByLabel('Color').selectOption('purple');
+  await page.getByRole('button', { name: 'Save', exact: true }).click();
+  await folderButton('Lab').locator('svg[style*="187, 154, 247"]').waitFor();
+
+  async function drag(source, target, zone, { expand = false, blocked = false } = {}) {
+    await source.scrollIntoViewIfNeeded();
+    await target.scrollIntoViewIfNeeded();
+    const from = await source.boundingBox();
+    const to = await target.boundingBox();
+    assert.ok(from && to);
+    const x = to.x + to.width / 2;
+    const y = to.y + to.height * (zone === 'before' ? 0.1 : zone === 'after' ? 0.9 : 0.5);
+    await page.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
+    await page.mouse.down();
+    try {
+      await page.mouse.move(x, y, { steps: 8 });
+      await page.mouse.move(x, y);
+      if (blocked) {
+        await page.waitForTimeout(650);
+        assert.equal(await target.locator('..').getAttribute('data-drop'), null);
+      } else {
+        await until(() => target.locator('..').getAttribute('data-drop').then(value => value === zone), 'Missing ' + zone + ' insertion indicator');
+      }
+      if (expand) await until(() => target.getAttribute('aria-expanded').then(value => value === 'true'), 'Folder did not expand while dragging');
+    } finally { await page.mouse.up(); }
+  }
+  const row = label => page.getByRole('button', { name: new RegExp('^' + label) });
+  const libraryOrder = () => page.locator('.host-tree .host-name, .host-tree .folder-main > span').evaluateAll(elements =>
+    elements.map(element => element.firstChild?.textContent));
+  const comesBefore = (order, a, b) => order.indexOf(a) >= 0 && order.indexOf(a) < order.indexOf(b);
+  await drag(folderButton('Lab'), folderButton('Bench'), 'before');
+  await until(() => libraryOrder().then(order => comesBefore(order, 'Lab', 'Bench')), 'Root folder order did not save');
+  await folderButton('Bench').click();
+  await drag(folderButton('Lab'), folderButton('Bench'), 'inside', { expand: true });
+  await until(() => page.evaluate(async () => {
+    const snapshot = (await window.relay.snapshot()).value;
+    return snapshot.folders.find(folder => folder.name === 'Lab')?.parentId === snapshot.folders.find(folder => folder.name === 'Bench')?.id;
+  }), 'Folder nesting did not save');
+  await drag(row('Test router'), folderButton('Lab'), 'inside');
+  await drag(row('Test switch'), folderButton('Lab'), 'inside');
+  await drag(row('Test switch'), row('Test router'), 'before');
+  await until(() => libraryOrder().then(order => comesBefore(order, 'Test switch', 'Test router')), 'Server reorder did not save');
+  await drag(folderButton('Bench'), folderButton('Lab'), 'inside', { blocked: true });
+  await page.getByRole('button', { name: 'Connection order: manual' }).click();
+  await openMenu(page, 'Alphabetical order');
+  await until(() => libraryOrder().then(order => comesBefore(order, 'Test router', 'Test switch')), 'Alphabetical ordering was not applied');
+  await page.getByRole('button', { name: 'Connection order: alphabetical' }).click();
+  await openMenu(page, 'Manual order');
+  await until(() => libraryOrder().then(order => comesBefore(order, 'Test switch', 'Test router')), 'Manual ordering was not restored');
+
+  const serialPort = process.env.RELAY_SERIAL_TEST_PORT;
+  await page.getByRole('button', { name: 'New connection', exact: true }).click();
+  const serialForm = page.getByRole('dialog', { name: 'New connection' });
+  await serialForm.getByLabel('Display name').fill('Test serial console');
+  await serialForm.getByLabel('Connection type').selectOption('serial');
+  assert.equal(await serialForm.getByLabel('Baud rate').inputValue(), '9600');
+  assert.equal(await serialForm.getByLabel('Data bits').inputValue(), '8');
+  if (serialPort) await serialForm.locator('#relay-com-ports option[value="' + serialPort + '"]').waitFor({ state: 'attached' });
+  await serialForm.getByLabel('COM port').fill(serialPort ?? 'COM9900');
+  await serialForm.getByRole('button', { name: 'Save connection' }).click();
+  await serialForm.waitFor({ state: 'hidden' });
+  await row('Test serial console').dblclick();
+  await state(page, serialPort ? 'Connected' : 'Failed');
+  if (serialPort) {
+    await page.getByRole('button', { name: 'Disconnect session', exact: true }).click();
+    await state(page, 'Disconnected');
+  } else {
+    await page.getByRole('alert').getByText(/COM9900.*unavailable/).waitFor();
+  }
+  await page.getByRole('button', { name: 'Split vertically', exact: true }).click();
+  const split = page.getByRole('dialog', { name: 'Split vertically' });
+  await split.getByRole('option', { name: /^Test serial console/ }).click();
+  await state(page, serialPort ? 'Connected' : 'Failed');
+  assert.equal(await page.locator('.pane-tab:not(.pane-inactive) .terminal-pane:not(.pane-inactive)').count(), 2);
+  console.log(serialPort ? 'Native Windows COM port enumerated, opened, disconnected, and reopened in a split; no bytes sent.'
+    : 'Native Windows COM enumeration, saved serial profile and unavailable-port errors in tabs and splits passed.');
   await page.screenshot({ path: join(directory, 'verified-window.png') });
+  await application.close();
+  application = undefined;
+  ({ app: application, page } = await launch());
+  await state(page, 'Disconnected');
+  assert.ok(comesBefore(await libraryOrder(), 'Test switch', 'Test router'));
+  await folderButton('Lab').locator('svg[style*="187, 154, 247"]').waitFor();
+  await row('Test serial console').waitFor();
+  console.log('Insertion, root ordering, nesting, drag-hover expansion, folder colors, sort modes, and serial layout persistence passed.');
 } finally {
   try {
     if (application) await application.close();
   } finally {
-    try { if (remote) await remote.close(); }
+    try { if (equipment) await equipment.close(); if (remote) await remote.close(); }
     finally { if (agent) await agent.close(); }
   }
 }

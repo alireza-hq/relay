@@ -10,6 +10,7 @@ import { detectShells, inspectTerminal, type DetectedShell } from './platform';
 import * as schema from './schema';
 import { Sessions } from './sessions';
 import { SshManager } from './ssh';
+import { listSerialPorts } from './serial';
 import { Backups } from './backup-service';
 import { PtyGuard } from './pty-guard';
 import { cleanClipboard } from '../shared/terminal-input';
@@ -85,6 +86,8 @@ function bind(database: RelayDatabase, manager: Sessions, ssh: SshManager) {
   handle('profile.delete', id, ([value]) => database.deleteProfile(value));
   handle('profile.duplicate', id, ([value]) => database.duplicateProfile(value));
   handle('profile.move', z.tuple([schema.id, schema.id.nullable()]), ([value, folder]) => database.moveProfile(value, folder));
+  handle('tree.move', z.tuple([schema.treeItem, schema.treeDrop]), ([item, drop]) => database.moveTreeItem(item, drop));
+  handle('serial.list', none, listSerialPorts);
   handle('profile.favorite', z.tuple([schema.id, z.boolean()]), ([value, favorite]) => database.favorite(value, favorite));
   handle('folder.save', z.tuple([schema.folder]), ([folder]) => database.saveFolder(folder));
   handle('folder.delete', id, ([value]) => database.deleteFolder(value));

@@ -1,14 +1,15 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { AlertTriangle, ArrowUpRight, CircleHelp, Command, Copy, FolderPlus, Maximize2, PanelLeftOpen, Pencil,
+import { AlertTriangle, ArrowUpRight, Cable, CircleHelp, Command, Copy, FolderPlus, Maximize2, PanelLeftOpen, Pencil,
   Plus, RotateCw, Search, Server, Settings2, ShieldCheck, Split, Terminal, Unplug, X, Zap } from 'lucide-react';
-import type { Folder, Profile, SessionStart, Settings, Shell, Snapshot, Snippet, SplitAxis, State, Target,
-  TrustRequest, WorkspacePane, WorkspaceTab } from '../shared/contracts';
+import { folderColors, type Folder, type FolderColor, type Profile, type SessionStart, type Settings, type Shell, type Snapshot,
+  type Snippet, type SplitAxis, type State, type Target, type TrustRequest, type WorkspacePane, type WorkspaceTab } from '../shared/contracts';
 import { defaults } from '../shared/defaults';
 import { changeNode, panes } from '../shared/layout';
 import { shortcutFor } from '../shared/shortcuts';
 import { cleanClipboard, multipleLines } from '../shared/terminal-input';
 import { BackupDialog } from './BackupDialog';
 import { ConnectionForm, folderPath, type Editor } from './ConnectionForm';
+import { connectionDetail, connectionIcon, folderPalette, optionLabel } from './connection-display';
 import { Palette, type PaletteItem } from './Palette';
 import { PaneBoard } from './PaneBoard';
 import { SettingsForm } from './SettingsForm';
@@ -20,8 +21,8 @@ import { Confirm, IconButton, Menu, Modal, message, value, type MenuState } from
 
 type TestState = { text: string; waiting: boolean; success?: boolean };
 type Confirmation = { title: string; text: string; label: string; run: () => void };
-type TextEdit = { title: string; label: string; initial: string; save: (text: string, parent: string | null) => Promise<void>;
-  folder?: { id?: string; parentId: string | null } };
+type TextEdit = { title: string; label: string; initial: string; save: (text: string, parent: string | null, color: FolderColor) => Promise<void>;
+  folder?: { id?: string; parentId: string | null; color?: FolderColor; colorOnly?: boolean } };
 
 export function App() {
   const [snapshot, setSnapshot] = useState<Snapshot>();
@@ -190,10 +191,13 @@ export function App() {
     } : item) }));
   }
 
-  function editFolder(folder?: Folder, parentId: string | null = null) {
-    setTextEdit({ title: folder ? 'Edit folder' : 'New folder', label: 'Folder name', initial: folder?.name ?? '',
-      folder: { id: folder?.id, parentId: folder?.parentId ?? parentId },
-      save: async (name, parentId) => { await value(window.relay.saveFolder({ id: folder?.id ?? crypto.randomUUID(), name, parentId })); await refresh(); },
+  function editFolder(folder?: Folder, parentId: string | null = null, colorOnly = false) {
+    setTextEdit({ title: colorOnly ? 'Folder color' : folder ? 'Edit folder' : 'New folder', label: 'Folder name', initial: folder?.name ?? '',
+      folder: { id: folder?.id, parentId: folder?.parentId ?? parentId, color: folder?.color, colorOnly },
+      save: async (name, parentId, color) => {
+        await value(window.relay.saveFolder({ id: folder?.id ?? crypto.randomUUID(), name, parentId, color }));
+        await refresh();
+      },
     });
   }
 
@@ -293,9 +297,11 @@ export function App() {
   function paletteItems(): PaletteItem[] {
     const target = palette === 'commands' ? undefined : palette;
     const sources: PaletteItem[] = [
-      ...profiles.map(profile => ({ id: 'connect:' + profile.id, label: profile.name,
-        detail: profile.username + '@' + profile.host, icon: <Server size={15} />,
-        run: () => open(profile.name, { kind: 'saved', profileId: profile.id }, target) })),
+      ...profiles.map(profile => {
+        const DeviceIcon = connectionIcon(profile);
+        return { id: 'connect:' + profile.id, label: profile.name, detail: connectionDetail(profile), icon: <DeviceIcon size={15} />,
+          run: () => open(profile.name, { kind: 'saved', profileId: profile.id }, target) };
+      }),
       ...shells.map(shell => ({ id: 'shell:' + shell.id, label: shell.label, detail: 'Local terminal',
         icon: <Terminal size={15} />, run: () => openShell(shell, target) })),
     ];
@@ -342,7 +348,9 @@ export function App() {
   const toggleSidebar = shortcuts.sidebar;
   const terminalMessage = activeState?.message;
   const securityWarning = /SSH HOST KEY/i.test(terminalMessage ?? '');
-  const kindLabel = current?.request.kind === 'local' ? 'Local' : current?.request.kind === 'saved' || activeState?.quick ? 'SSH' : '';
+  const activeRequest = current?.request;
+  const kindLabel = activeRequest?.kind === 'local' ? 'Local' : activeRequest?.kind === 'saved'
+    ? profiles.find(profile => profile.id === activeRequest.profileId)?.serial ? 'Serial' : 'SSH' : activeState?.quick ? 'SSH' : '';
   const stateLabel = activeState ? {
     active: current?.request.kind === 'local' ? 'Running' : 'Connected', connecting: 'Connecting',
     reconnecting: 'Reconnecting', closed: 'Disconnected', failed: 'Failed',
@@ -365,16 +373,11 @@ export function App() {
         deleteConnection={profile => setConfirm({ title: 'Delete connection?', text: 'Remove ' + displayName(profile) + ' and its saved credential from Relay?',
           label: 'Delete connection', run: () => action(value(window.relay.deleteProfile(profile.id))) })}
         favorite={profile => action(value(window.relay.favorite(profile.id, !profile.favorite)))}
-        newFolder={id => editFolder(undefined, id)} editFolder={editFolder}
+        newFolder={id => editFolder(undefined, id)} editFolder={(folder, colorOnly) => editFolder(folder, null, colorOnly)}
         deleteFolder={folder => setConfirm({ title: 'Delete folder?', text: 'The contents of ' + folder.name + ' will move up one level.',
           label: 'Delete folder', run: () => action(value(window.relay.deleteFolder(folder.id))) })}
-        move={(item, parent) => {
-          if (item.kind === 'profile') action(value(window.relay.moveProfile(item.id, parent)));
-          else {
-            const folder = folders.find(itemFolder => itemFolder.id === item.id);
-            if (folder) action(value(window.relay.saveFolder({ ...folder, parentId: parent })));
-          }
-        }} menu={setMenu} />}
+        sort={settings.connectionSort ?? 'manual'} onSort={connectionSort => void saveSettings({ ...settings, connectionSort }).catch(toast)}
+        move={(item, drop) => action(value(window.relay.moveTreeItem(item, drop)))} menu={setMenu} />}
       <main className="workspace">
         <div className="tab-strip">
           {settings.sidebarCollapsed && <div className="collapsed-tools">
@@ -421,7 +424,7 @@ export function App() {
         <footer className="status-bar">
           {current ? <>
             <span className={'status-dot ' + (activeState?.state ?? 'closed')} /><span>{stateLabel}</span><span className="status-divider" />
-            {kindLabel && <>{kindLabel === 'Local' ? <Terminal size={13} /> : <Server size={13} />}<span>{kindLabel}</span></>}
+            {kindLabel && <>{kindLabel === 'Local' ? <Terminal size={13} /> : kindLabel === 'Serial' ? <Cable size={13} /> : <Server size={13} />}<span>{kindLabel}</span></>}
             {tab?.root.kind === 'split' && <><span className="status-divider" /><span className="status-pane-name">{current.title}</span></>}
             <span className="status-spacer" /><span>UTF-8</span><span className="status-divider" />
             <span className="terminal-size">{workspace.sizes[current.id]}</span><span className="status-divider" />
@@ -476,6 +479,7 @@ export function App() {
 function TextEditor({ edit, folders, onClose }: { edit: TextEdit; folders: Folder[]; onClose: () => void }) {
   const [error, setError] = useState('');
   const [saving, setSaving] = useState(false);
+  const [color, setColor] = useState<FolderColor>(edit.folder?.color ?? 'default');
   const isDescendant = (folder: Folder, parent: string): boolean => {
     if (folder.id === parent) return true;
     const next = folders.find(item => item.id === folder.parentId);
@@ -484,20 +488,25 @@ function TextEditor({ edit, folders, onClose }: { edit: TextEdit; folders: Folde
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
     const fields = new FormData(event.currentTarget);
-    const name = String(fields.get('name') ?? '').trim();
+    const name = edit.folder?.colorOnly ? edit.initial : String(fields.get('name') ?? '').trim();
     if (!name) { setError('Enter a name.'); return; }
     setError(''); setSaving(true);
-    try { await edit.save(name, String(fields.get('parent') ?? '') || null); onClose(); }
+    const parent = edit.folder?.colorOnly ? edit.folder.parentId : String(fields.get('parent') ?? '') || null;
+    try { await edit.save(name, parent, color); onClose(); }
     catch (problem) { setError(message(problem)); } finally { setSaving(false); }
   }
   return <Modal title={edit.title} onClose={onClose}>
     <form className="modal-form" onSubmit={submit}>
       <div className="modal-body form-body">
-        <label>{edit.label}<input name="name" autoFocus defaultValue={edit.initial} required maxLength={100} /></label>
-        {edit.folder && <label>Parent folder<select name="parent" defaultValue={edit.folder.parentId ?? ''}>
+        {!edit.folder?.colorOnly && <label>{edit.label}<input name="name" autoFocus defaultValue={edit.initial} required maxLength={100} /></label>}
+        {edit.folder && !edit.folder.colorOnly && <label>Parent folder<select name="parent" defaultValue={edit.folder.parentId ?? ''}>
           <option value="">All hosts</option>
           {folders.filter(folder => !edit.folder?.id || !isDescendant(folder, edit.folder.id))
             .map(folder => <option key={folder.id} value={folder.id}>{folderPath(folder, folders)}</option>)}
+        </select></label>}
+        {edit.folder && <label>Color<select autoFocus={edit.folder.colorOnly} value={color}
+          style={{ color: folderPalette[color] }} onChange={event => setColor(event.target.value as FolderColor)}>
+          {folderColors.map(preset => <option key={preset} value={preset}>{optionLabel(preset)}</option>)}
         </select></label>}
         {error && <p className="form-feedback danger-text" role="alert">{error}</p>}
       </div>

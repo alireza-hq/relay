@@ -21,7 +21,7 @@ await Promise.all([
     entryPoints: { index: 'src/main/index.ts', preload: 'src/preload/index.ts' },
     outdir: 'dist/main', outExtension: { '.js': '.cjs' }, bundle: true,
     platform: 'node', target: 'node22', format: 'cjs', mainFields: ['module', 'main'],
-    external: ['electron', 'node-pty'],
+    external: ['electron', 'node-pty', 'serialport'],
   }),
   vite(),
 ]);

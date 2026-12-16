@@ -4,15 +4,21 @@
 
 Double-click a saved host to connect. Open **Quick connect** in the sidebar or the command palette to connect without saving. The plus button starts the default local shell. Its dropdown lists PowerShell, Command Prompt, and installed WSL distributions.
 
-Use the host context menu to edit, duplicate, delete, or favorite saved connections. Drag hosts or folders onto a folder to organize them. Drop onto **Saved hosts** to move an item to the top level. Deleting a folder moves its contents one level up.
+Use the host context menu to edit, duplicate, delete, or favorite saved connections. In **Manual order**, drag onto a row’s top or bottom edge to insert before or after it. Drop onto the center of a folder to move inside it. Holding over a collapsed folder opens it. Drop onto **Saved hosts** to append at the top level. Use the sort button next to **Connections** to switch to **Alphabetical order**. Returning to manual mode restores your saved order. Choose a folder icon color when creating or editing a folder, or use **Folder color…** in its context menu. Deleting a folder moves its contents one level up.
 
 For agent authentication, load the key into the Windows OpenSSH agent and choose **SSH agent**. Choose **Private key** to select a key file and optionally enter its passphrase. **Test connection** verifies the host and authenticates without opening a remote shell. Relay can use the user’s OpenSSH `~/.ssh/known_hosts` file for hosts without a Relay pin. Verify the SHA-256 host fingerprint independently before trusting a new host. If a changed fingerprint is expected and verified, remove the old pin under **Settings → Trusted hosts**, or update the applicable entry in OpenSSH’s `known_hosts`.
+
+## Network equipment and serial consoles
+
+**Device type** changes the library icon. Switches, routers, firewalls, and other devices use an interactive SSH CLI by default. Relay opens the device’s CLI directly and lets it handle prompts, pagination, ANSI output, and window size. In **Advanced options**, select **Interactive CLI only** for any profile that should open directly or **POSIX startup options** for a device that supports a POSIX shell. Choose **Keyboard-interactive** if the server prompts for a password, passcode, or multiple answers. Answer the prompts in the terminal. Relay does not save these answers or automatically retry these sessions. Open the saved connection to test this authentication mode.
+
+To save a COM port, choose **New connection → Connection type → Serial console**. Enter a detected Windows port or type its COM name. Match the device’s line settings. Relay defaults to 9600 baud, 8 data bits, no parity, 1 stop bit, and no flow control. Select RTS/CTS or XON/XOFF when required. Double-click the profile or select it when opening a split. Use **Disconnect** or close the pane to release the port. Windows allows one owner at a time, so free the port in other applications before opening it. Backed-up profiles may require a different COM name after moving to another machine.
 
 ## Panes and restoration
 
 Use the tab context menu or the command palette to split vertically for side-by-side panes or horizontally for stacked panes. Select a saved host or local shell to open in the new pane. Repeat within a split to nest it. Drag a divider, or focus it and use its arrow keys. Click a pane or move focus with the pane shortcuts. The pane header has maximize, restore, and close controls. Closing a pane ends its session. Each tab keeps its own layout.
 
-Relay remembers tab order, tab names, panes, active selection, window geometry, and sidebar preferences. Restored panes start disconnected and require an explicit reconnect. **Reconnect all saved sessions** in the command palette targets disconnected saved SSH panes. Start restored local panes individually. A restored quick connection opens a blank Quick connect dialog. Startup commands and working-directory overrides are skipped on reconnect. Startup commands require a POSIX-compatible remote shell for fresh SSH sessions.
+Relay remembers tab order, tab names, panes, active selection, window geometry, and sidebar preferences. Restored panes start disconnected and require an explicit reconnect. **Reconnect all saved sessions** in the command palette targets disconnected saved SSH and serial panes. Start restored local panes individually. A restored quick connection opens a blank Quick connect dialog. Startup commands and working-directory overrides are skipped on reconnect. Startup commands require a POSIX-compatible remote shell for fresh SSH sessions.
 
 ## Snippets
 

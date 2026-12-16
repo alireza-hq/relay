@@ -62,6 +62,69 @@ test('clipboard cleanup and shortcut validation preserve terminal controls', () 
   assert.deepEqual(shortcutConflicts({ ...defaults.shortcuts, closeTab: defaults.shortcuts.closePane }), [defaults.shortcuts.closePane]);
 });
 
+test('migrates v1.0.1 library records, preserving credentials and workspace while persisting mixed sibling order and colors', async () => {
+  const directory = await mkdtemp(join(tmpdir(), 'relay-v101-order-'));
+  const path = join(directory, 'relay.sqlite');
+  const parent = randomUUID();
+  const child = randomUUID();
+  const original = connection(parent);
+  const added = connection(parent);
+  const root = connection(null);
+  const firstPane = pane('Legacy', { kind: 'saved', profileId: original.id });
+  const firstTab = randomUUID();
+  const oldWorkspace = { tabs: [{ id: firstTab, title: 'Legacy', activePane: firstPane.id, root: firstPane }], activeTab: firstTab };
+  try {
+    const seed = new RelayDatabase(path, codec);
+    seed.saveFolder({ id: parent, name: 'Root', parentId: null });
+    seed.saveFolder({ id: child, name: 'Nested', parentId: parent });
+    seed.saveProfile({ ...original, secret: 'saved credential' });
+    seed.setState('workspace', oldWorkspace);
+    seed.saveSettings({ ...defaults, fontSize: 17 });
+    seed.close();
+    const previous = new DatabaseSync(path);
+    previous.exec('ALTER TABLE folders DROP COLUMN position; ALTER TABLE profiles DROP COLUMN position; ALTER TABLE folders DROP COLUMN color; PRAGMA user_version=3;');
+    previous.close();
+
+    const db = new RelayDatabase(path, codec);
+    try {
+      assert.equal(db.secret(original.id), 'saved credential');
+      assert.deepEqual(db.getState('workspace'), oldWorkspace);
+      assert.equal(db.readSettings().fontSize, 17);
+      assert.equal(db.folders().find(folder => folder.id === child)?.color, 'default');
+      db.saveFolder({ id: child, parentId: parent, name: 'Nested', color: 'purple' });
+      db.saveProfile({ ...added, name: 'Switch console', auth: 'agent', deviceType: 'switch',
+        serial: { path: 'COM21', baudRate: 19200, dataBits: 8, parity: 'none', stopBits: 1, flowControl: 'hardware' } });
+      db.saveProfile({ ...root, name: 'A device' });
+      db.moveTreeItem({ kind: 'profile', id: added.id }, { parentId: parent, anchor: { kind: 'folder', id: child }, side: 'before' });
+      db.moveTreeItem({ kind: 'profile', id: original.id }, { parentId: parent, anchor: { kind: 'profile', id: added.id }, side: 'before' });
+      db.moveTreeItem({ kind: 'folder', id: child }, { parentId: null, anchor: { kind: 'profile', id: root.id }, side: 'after' });
+      db.moveTreeItem({ kind: 'folder', id: child }, { parentId: parent });
+      assert.throws(() => db.moveTreeItem({ kind: 'folder', id: parent }, { parentId: child }), /inside itself/);
+      assert.throws(() => db.moveTreeItem({ kind: 'profile', id: root.id }, { parentId: parent,
+        anchor: { kind: 'profile', id: randomUUID() }, side: 'after' }), /drop target moved/);
+      assert.equal(db.profile(root.id).folderId, null);
+      db.saveSettings({ ...db.readSettings(), connectionSort: 'alphabetical' });
+      const backup = validateBackup(collectBackup(db, flags));
+      const restore = new RelayDatabase(':memory:', codec);
+      try {
+        importBackup(restore, backup, 'replace');
+        assert.deepEqual(restore.profile(added.id), db.profile(added.id));
+        assert.deepEqual(restore.folders(), db.folders());
+      } finally { restore.close(); }
+    } finally { db.close(); }
+    const reopened = new RelayDatabase(path, codec);
+    try {
+      const nested = reopened.folders().find(folder => folder.id === child);
+      assert.equal(nested?.color, 'purple');
+      assert.equal(nested?.parentId, parent);
+      assert.deepEqual([reopened.profile(original.id).position, reopened.profile(added.id).position, nested?.position], [1, 2, 3]);
+      assert.equal(reopened.readSettings().connectionSort, 'alphabetical');
+      assert.equal(reopened.profile(added.id).serial?.path, 'COM21');
+      assert.equal(reopened.profile(added.id).deviceType, 'switch');
+    } finally { reopened.close(); }
+  } finally { await rm(directory, { recursive: true, force: true }); }
+});
+
 test('authenticated backups use fresh salt and nonce, reject incorrect passwords, tampering and versions', async () => {
   const source = new RelayDatabase(':memory:', codec);
   try {

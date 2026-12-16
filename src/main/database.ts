@@ -1,6 +1,6 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import type { Folder, HostKey, Profile, ProfileInput, Settings, Snippet, TerminalProfile, Workspace } from '../shared/contracts';
+import type { Folder, HostKey, Profile, ProfileInput, Settings, Snippet, TerminalProfile, TreeDrop, TreeItem, Workspace } from '../shared/contracts';
 import { defaults } from '../shared/defaults';
 import type { CredentialService } from './credentials';
 import { RelayError } from './errors';
@@ -24,9 +24,17 @@ const migrations = [`
   CREATE TABLE workspace_state (key TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
 `, `
   UPDATE settings SET data=json_set(data,'$.rightClick','paste') WHERE json_extract(data,'$.rightClick')='menu';
+`, `
+  ALTER TABLE folders ADD COLUMN color TEXT NOT NULL DEFAULT 'default';
+  ALTER TABLE folders ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+  ALTER TABLE profiles ADD COLUMN position INTEGER NOT NULL DEFAULT 0;
+  WITH ranked AS (SELECT id,row_number() OVER (ORDER BY name COLLATE NOCASE,id) AS position FROM folders)
+    UPDATE folders SET position=(SELECT position FROM ranked WHERE ranked.id=folders.id);
+  WITH ranked AS (SELECT id,row_number() OVER (ORDER BY json_extract(data,'$.name') COLLATE NOCASE,id) AS position FROM profiles)
+    UPDATE profiles SET position=(SELECT position FROM ranked WHERE ranked.id=profiles.id)+(SELECT count(*) FROM folders);
 `];
 
-type ProfileRow = { id: string; folder_id: string | null; data: string; has_secret: number };
+type ProfileRow = { id: string; folder_id: string | null; position: number; data: string; has_secret: number };
 type KeyRow = { host: string; port: number } & PublicKey;
 
 export class RelayDatabase {
@@ -65,16 +73,16 @@ export class RelayDatabase {
   }
 
   private asProfile(row: ProfileRow): Profile {
-    return { ...JSON.parse(row.data), id: row.id, folderId: row.folder_id, hasSecret: Boolean(row.has_secret) };
+    return { ...JSON.parse(row.data), id: row.id, folderId: row.folder_id, position: row.position, hasSecret: Boolean(row.has_secret) };
   }
 
   profiles(): Profile[] {
-    return (this.db.prepare('SELECT id,folder_id,data,secret IS NOT NULL AS has_secret FROM profiles').all() as ProfileRow[])
+    return (this.db.prepare('SELECT id,folder_id,position,data,secret IS NOT NULL AS has_secret FROM profiles').all() as ProfileRow[])
       .map(row => this.asProfile(row)).sort((a, b) => a.name.localeCompare(b.name) || a.host.localeCompare(b.host));
   }
 
   profile(id: string): Profile {
-    const row = this.db.prepare('SELECT id,folder_id,data,secret IS NOT NULL AS has_secret FROM profiles WHERE id=?').get(id) as ProfileRow | undefined;
+    const row = this.db.prepare('SELECT id,folder_id,position,data,secret IS NOT NULL AS has_secret FROM profiles WHERE id=?').get(id) as ProfileRow | undefined;
     if (!row) throw new RelayError('missing_profile', 'This connection no longer exists.');
     return this.asProfile(row);
   }
@@ -85,28 +93,29 @@ export class RelayDatabase {
   }
 
   saveProfile(input: ProfileInput): Profile {
-    const { id, folderId, secret, ...data } = input;
+    const { id, folderId, secret, position, ...data } = input;
     this.requireFolder(folderId);
     if (!data.name) data.name = data.host;
-    const existing = this.db.prepare('SELECT data,secret FROM profiles WHERE id=?').get(id) as { data: string; secret: Uint8Array | null } | undefined;
+    const existing = this.db.prepare('SELECT data,secret,position,folder_id FROM profiles WHERE id=?').get(id) as
+      { data: string; secret: Uint8Array | null; position: number; folder_id: string | null } | undefined;
     const previous = existing ? JSON.parse(existing.data) as Profile : undefined;
     const sameIdentity = previous?.auth === data.auth && previous.host === data.host && previous.port === data.port
       && previous.username === data.username && (data.auth !== 'key' || previous.keyPath === data.keyPath);
-    const encrypted = data.auth === 'agent' ? null : secret !== undefined
+    const encrypted = data.auth === 'agent' || data.auth === 'keyboard' ? null : secret !== undefined
       ? (secret ? this.credentials.encrypt(secret) : null)
       : sameIdentity ? (existing?.secret ?? null) : null;
-    this.db.prepare(`INSERT INTO profiles (id,folder_id,data,secret) VALUES (?,?,?,?)
-      ON CONFLICT(id) DO UPDATE SET folder_id=excluded.folder_id,data=excluded.data,secret=excluded.secret`)
-      .run(id, folderId, JSON.stringify(data), encrypted);
+    this.db.prepare(`INSERT INTO profiles (id,folder_id,data,secret,position) VALUES (?,?,?,?,?)
+      ON CONFLICT(id) DO UPDATE SET folder_id=excluded.folder_id,data=excluded.data,secret=excluded.secret,position=excluded.position`)
+      .run(id, folderId, JSON.stringify(data), encrypted, existing?.folder_id === folderId ? existing.position : position ?? this.nextPosition());
     return this.profile(id);
   }
 
   duplicateProfile(id: string) {
     const original = this.profile(id);
     const newId = randomUUID();
-    const { hasSecret: _hasSecret, folderId: _folder, id: _id, ...data } = original;
-    this.db.prepare('INSERT INTO profiles SELECT ?,folder_id,?,secret FROM profiles WHERE id=?')
-      .run(newId, JSON.stringify({ ...data, name: original.name.slice(0, 113) + ' (copy)' }), id);
+    const { hasSecret: _hasSecret, folderId: _folder, id: _id, position: _position, ...data } = original;
+    this.db.prepare('INSERT INTO profiles (id,folder_id,data,secret,position) SELECT ?,folder_id,?,secret,? FROM profiles WHERE id=?')
+      .run(newId, JSON.stringify({ ...data, name: original.name.slice(0, 113) + ' (copy)' }), this.nextPosition(), id);
     return this.profile(newId);
   }
 
@@ -118,14 +127,43 @@ export class RelayDatabase {
   }
   moveProfile(id: string, folderId: string | null) {
     this.requireFolder(folderId);
-    this.db.prepare('UPDATE profiles SET folder_id=? WHERE id=?').run(folderId, id);
+    this.db.prepare('UPDATE profiles SET folder_id=?,position=? WHERE id=? AND folder_id IS NOT ?').run(folderId, this.nextPosition(), id, folderId);
   }
   favorite(id: string, favorite: boolean) {
     this.db.prepare("UPDATE profiles SET data=json_set(data,'$.favorite',json(?)) WHERE id=?").run(String(favorite), id);
   }
 
   folders() {
-    return this.db.prepare('SELECT id,name,parent_id AS parentId FROM folders ORDER BY name COLLATE NOCASE').all() as unknown as Folder[];
+    return this.db.prepare('SELECT id,name,parent_id AS parentId,color,position FROM folders ORDER BY name COLLATE NOCASE').all() as unknown as Folder[];
+  }
+
+  private nextPosition() {
+    const row = this.db.prepare('SELECT max(coalesce((SELECT max(position) FROM folders),0),coalesce((SELECT max(position) FROM profiles),0)) AS position').get();
+    return Number(row?.position ?? 0) + 1;
+  }
+
+  moveTreeItem(item: TreeItem, drop: TreeDrop) {
+    this.transaction(() => {
+      this.requireFolder(drop.parentId);
+      if (item.kind === 'folder') {
+        const folder = this.folders().find(folder => folder.id === item.id);
+        if (!folder) throw new RelayError('missing_folder', 'The folder no longer exists.');
+        this.saveFolder({ ...folder, parentId: drop.parentId, position: undefined });
+      } else {
+        this.profile(item.id);
+        this.moveProfile(item.id, drop.parentId);
+      }
+      const siblings = this.db.prepare(`SELECT 'folder' AS kind,id,position FROM folders WHERE parent_id IS ?
+        UNION ALL SELECT 'profile',id,position FROM profiles WHERE folder_id IS ? ORDER BY position,kind,id`)
+        .all(drop.parentId, drop.parentId) as unknown as TreeItem[];
+      const rest = siblings.filter(peer => peer.kind !== item.kind || peer.id !== item.id);
+      const index = drop.anchor ? rest.findIndex(peer => peer.kind === drop.anchor?.kind && peer.id === drop.anchor.id) : rest.length;
+      if (index < 0) throw new RelayError('missing_anchor', 'The drop target moved. Try again.');
+      rest.splice(index + Number(drop.side === 'after'), 0, item);
+      const folderPosition = this.db.prepare('UPDATE folders SET position=? WHERE id=?');
+      const profilePosition = this.db.prepare('UPDATE profiles SET position=? WHERE id=?');
+      rest.forEach((peer, index) => (peer.kind === 'folder' ? folderPosition : profilePosition).run(index + 1, peer.id));
+    });
   }
 
   private requireFolder(id: string | null) {
@@ -143,9 +181,11 @@ export class RelayDatabase {
       if (folder.parentId === folder.id || ancestry.get(folder.parentId, folder.id)) {
         throw new RelayError('folder_cycle', 'A folder cannot be moved inside itself or one of its subfolders.');
       }
-      this.db.prepare(`INSERT INTO folders (id,name,parent_id) VALUES (?,?,?)
-        ON CONFLICT(id) DO UPDATE SET name=excluded.name,parent_id=excluded.parent_id`)
-        .run(folder.id, folder.name, folder.parentId);
+      const current = this.db.prepare('SELECT parent_id,position,color FROM folders WHERE id=?').get(folder.id);
+      this.db.prepare(`INSERT INTO folders (id,name,parent_id,color,position) VALUES (?,?,?,?,?)
+        ON CONFLICT(id) DO UPDATE SET name=excluded.name,parent_id=excluded.parent_id,color=excluded.color,position=excluded.position`)
+        .run(folder.id, folder.name, folder.parentId, folder.color ?? current?.color ?? 'default',
+          current?.parent_id === folder.parentId ? current.position ?? 0 : folder.position ?? this.nextPosition());
       return folder;
     });
   }

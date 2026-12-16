@@ -161,7 +161,8 @@ export class SshManager {
         ?? await this.discover(target, timeout, working, options.interactiveTrust, options.signal)
         ?? this.db.hostKey(target.host, target.port);
       options.signal.throwIfAborted();
-      const credential = target.auth !== 'agent' ? secret() : undefined;
+      const keyboard = target.auth === 'keyboard';
+      const credential = target.auth === 'password' || target.auth === 'key' ? secret() : undefined;
       if (target.auth === 'password' && !credential) {
         throw new RelayError('password_required', 'Enter a password for this connection.');
       }
@@ -181,28 +182,28 @@ export class SshManager {
         '  ConnectionAttempts 1', '  NumberOfPasswordPrompts 1',
         '  LogLevel VERBOSE',
         '  PermitLocalCommand yes', '  LocalCommand ' + notification.command,
-        '  KbdInteractiveAuthentication no',
+        '  KbdInteractiveAuthentication ' + (keyboard ? 'yes' : 'no'),
         '  GSSAPIAuthentication no',
-        '  PreferredAuthentications ' + (target.auth === 'password' ? 'password' : 'publickey'),
+        '  PreferredAuthentications ' + (keyboard ? 'keyboard-interactive' : target.auth === 'password' ? 'password' : 'publickey'),
         '  PasswordAuthentication ' + (target.auth === 'password' ? 'yes' : 'no'),
-        '  PubkeyAuthentication ' + (target.auth === 'password' ? 'no' : 'yes'),
+        '  PubkeyAuthentication ' + (target.auth === 'key' || target.auth === 'agent' ? 'yes' : 'no'),
         '  IdentitiesOnly ' + (target.auth === 'key' ? 'yes' : 'no'),
       ];
       // Windows OpenSSH uses the built-in agent named pipe when IdentityAgent is omitted.
       if (target.auth === 'agent') config.push('  IdentityFile none', '  BatchMode yes');
       else config.push('  IdentityAgent none');
-      if (target.auth === 'password') config.push('  IdentityFile none');
+      if (target.auth === 'password' || keyboard) config.push('  IdentityFile none');
       await writeFile(configFile, config.join('\n') + '\n', { flag: 'wx' });
-      if (target.auth !== 'agent') broker = await createAskpass(target, credential, this.helper);
+      if (target.auth === 'password' || target.auth === 'key') broker = await createAskpass(target, credential, this.helper);
       options.signal.throwIfAborted();
       const args = ['-F', configFile, '-E', log, '-p', String(target.port), '-l', target.username,
         ...(target.auth === 'key' ? ['-i', target.keyPath.replaceAll('%', '%%')] : []),
         options.test ? '-N' : '-tt', '--', target.host,
       ];
-      const command = options.initial && !options.test ? initialCommand(target) : undefined;
+      const command = options.initial && !options.test && usesPosixStartup(target) ? initialCommand(target) : undefined;
       if (command) args.push(command);
       return {
-        args, env: broker?.env, log, timeout, cleanup, ready: notification.ready,
+        args, env: keyboard ? { SSH_ASKPASS_REQUIRE: 'never' } : broker?.env, log, timeout, cleanup, ready: notification.ready,
         authenticated: () => { broker?.close(); notification?.close(); },
       };
     } catch (error) {
@@ -213,6 +214,10 @@ export class SshManager {
 }
 
 function quotePosix(text: string) { return "'" + text.replaceAll("'", "'\\''") + "'"; }
+
+export function usesPosixStartup(target: Pick<Target, 'startupMode' | 'deviceType'>) {
+  return target.startupMode === 'posix' || (target.startupMode !== 'none' && (!target.deviceType || target.deviceType === 'server'));
+}
 
 export function initialCommand(target: Pick<Target, 'initialCommand' | 'initialDirectory'>) {
   if (!target.initialDirectory && !target.initialCommand.trim()) return undefined;

@@ -7,6 +7,7 @@ import { home, type DetectedShell } from './platform';
 import { sshFile, type SshManager } from './ssh';
 import { readSshLog, sshExit } from './ssh-errors';
 import type { PtyGuard } from './pty-guard';
+import { createSerialTerminal } from './serial';
 
 interface Session {
   id: string;
@@ -18,7 +19,9 @@ interface Session {
   state: State;
   lifecycle?: AbortController;
   retry?: ReturnType<typeof setTimeout>;
-  terminal?: IPty;
+  terminal?: IPty | ReturnType<typeof createSerialTerminal>;
+  serialClosing?: Promise<void>;
+  keyboardPrompt?: boolean;
   acknowledge?: (delivery: number) => void;
 }
 
@@ -79,6 +82,8 @@ export class Sessions {
     let lastLog = '';
     let timedOut = false;
     let managedPid: number | undefined;
+    let serial: ReturnType<typeof createSerialTerminal> | undefined;
+    let keyboard = false;
     const flush = () => {
       clearTimeout(outputTimer);
       outputTimer = undefined;
@@ -133,8 +138,8 @@ export class Sessions {
     try {
       const settings = this.db.readSettings();
       const request = session.request;
-      let file: string;
-      let args: string[];
+      let file = sshFile;
+      let args: string[] = [];
       if (request.kind === 'local') {
         const shell = this.shell(request.shellId);
         if (!shell) throw new RelayError('missing_shell', 'This local shell is no longer available.');
@@ -144,7 +149,14 @@ export class Sessions {
         let target: Target;
         let secret: () => string | undefined;
         if (request.kind === 'saved') {
-          target = this.db.profile(request.profileId);
+          const profile = this.db.profile(request.profileId);
+          target = profile;
+          if (profile.serial) {
+            if (session.test) throw new RelayError('invalid_session', 'Open a terminal to test a serial connection.');
+            await session.serialClosing;
+            signal.throwIfAborted();
+            serial = createSerialTerminal(profile.serial);
+          }
           secret = () => this.credentialFor(target, request.profileId);
         } else {
           target = request.target;
@@ -157,25 +169,32 @@ export class Sessions {
             return value;
           };
         }
-        secure = await this.ssh.prepare(target, secret, settings, {
-          initial, test: session.test, interactiveTrust: !attempt, signal,
-        });
-        file = sshFile;
-        args = secure.args;
+        if (!serial) {
+          keyboard = target.auth === 'keyboard';
+          if (keyboard && session.test) throw new RelayError('invalid_session', 'Open a terminal to answer keyboard-interactive prompts.');
+          secure = await this.ssh.prepare(target, secret, settings, {
+            initial, test: session.test, interactiveTrust: !attempt, signal,
+          });
+          args = secure.args;
+        }
       }
       signal.throwIfAborted();
-      const terminal = spawn(file, args, {
+      const terminal = serial ?? spawn(file, args, {
         name: 'xterm-256color', cols: session.cols, rows: session.rows, cwd: home,
         env: { ...sanitizeEnvironment(), ...secure?.env, ...(secure ? {
           ComSpec: join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'cmd.exe'),
         } : {}) }, useConpty: true, useConptyDll: true,
       });
       session.terminal = terminal;
-      managedPid = terminal.pid;
+      session.keyboardPrompt = keyboard;
+      if ('pid' in terminal) managedPid = terminal.pid;
       signal.addEventListener('abort', () => {
         flush();
         cleanup();
-        try { terminal.kill(); } catch { /* The process may already have exited. */ }
+        try {
+          if ('pid' in terminal) terminal.kill();
+          else session.serialClosing = terminal.kill();
+        } catch { /* The process may already have exited. */ }
       }, { once: true });
       terminal.onData(data => {
         if (signal.aborted || session.test) return;
@@ -188,7 +207,7 @@ export class Sessions {
         if (output.length >= 65536) flush();
         else if (outputInFlight < outputWindow) outputTimer ??= setTimeout(flush, 8);
       });
-      terminal.onExit(async ({ exitCode }) => {
+      const onExit = async ({ exitCode, message }: { exitCode: number; message?: string }) => {
         if (signal.aborted) return;
         session.terminal = undefined;
         clearTimeout(timeout);
@@ -196,13 +215,18 @@ export class Sessions {
         if (secure) lastLog = await readSshLog(secure.log).catch(() => '');
         cleanup();
         if (signal.aborted) return;
+        if (serial) {
+          session.serialClosing = serial.kill();
+          this.state(session, message ? 'failed' : 'closed', message ?? 'Disconnected');
+          return;
+        }
         if (exitCode === 0 && (authenticated || !secure)) {
           this.state(session, 'closed', secure ? 'Disconnected' : 'Shell exited');
           return;
         }
         const failure = sshExit(lastLog, exitCode, authenticated);
         if (timedOut) failure.message = 'SSH authentication timed out.';
-        const retryable = !session.test && request.kind === 'saved' && (authenticated ? failure.network : attempt > 0 && failure.network);
+        const retryable = !keyboard && !session.test && request.kind === 'saved' && (authenticated ? failure.network : attempt > 0 && failure.network);
         const attemptsUsed = authenticated && Date.now() - connectedAt >= 30_000 ? 0 : attempt;
         if (retryable && attemptsUsed < settings.reconnect) {
           this.queueRetry(session, attemptsUsed + 1, failure.message);
@@ -210,15 +234,21 @@ export class Sessions {
           this.state(session, 'failed', secure ? failure.message : 'Shell exited with status ' + exitCode + '.');
           if (session.test) this.sessions.delete(session.id);
         }
-      });
-      await this.guard.attach(terminal.pid);
+      };
+      if ('pid' in terminal) {
+        terminal.onExit(onExit);
+        await this.guard.attach(terminal.pid);
+      } else {
+        terminal.onExit(onExit);
+        await terminal.open();
+      }
       if (signal.aborted || session.terminal !== terminal) return;
       if (secure) {
         void secure.ready.then(connectionEstablished);
         timeout = setTimeout(() => {
           timedOut = true;
           try { terminal.kill(); } catch { /* The exit event may already be queued. */ }
-        }, (secure.timeout + 10) * 1000);
+        }, (keyboard ? 120 : secure.timeout + 10) * 1000);
       } else this.state(session, 'active');
     } catch (error) {
       if (!signal.aborted && session.terminal) {
@@ -263,12 +293,13 @@ export class Sessions {
     session.retry = undefined;
     session.lifecycle?.abort();
     session.terminal = undefined;
+    session.keyboardPrompt = false;
     session.acknowledge = undefined;
   }
 
   input(id: string, data: string) {
     const session = this.sessions.get(id);
-    if (session?.state === 'active') session.terminal?.write(data);
+    if (session?.state === 'active' || (session?.state === 'connecting' && session.keyboardPrompt)) session.terminal?.write(data);
   }
 
   acknowledge(id: string, delivery: number) {

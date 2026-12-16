@@ -1,33 +1,38 @@
-import { useMemo, useState, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
-import { ChevronRight, Copy, Ellipsis, FileCode, FolderClosed, FolderOpen, FolderPlus, PanelLeftClose, Pencil,
+import { useEffect, useMemo, useRef, useState, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
+import { ArrowDownUp, ChevronRight, Copy, Ellipsis, FileCode, FolderClosed, FolderOpen, FolderPlus, Palette, PanelLeftClose, Pencil,
   Plus, Search, Server, Settings2, Star, Trash2, X, Zap } from 'lucide-react';
-import type { Folder, Profile, State } from '../shared/contracts';
+import type { Folder, Profile, State, TreeDrop, TreeItem } from '../shared/contracts';
 import type { MenuItem, MenuState } from './ui';
 import { IconButton } from './ui';
+import { connectionDetail, connectionIcon, folderPalette } from './connection-display';
 
-type Dragged = { kind: 'profile' | 'folder'; id: string };
 const dragType = 'application/x-relay-host-tree';
+type DropZone = 'before' | 'after' | 'inside';
 
 export function Sidebar({ profiles, folders, statuses, width, onResize, collapse, settings, quick, snippets, newConnection, editConnection,
-  openConnection, duplicateConnection, deleteConnection, favorite, newFolder, editFolder, deleteFolder, move, menu }: {
+  openConnection, duplicateConnection, deleteConnection, favorite, newFolder, editFolder, deleteFolder, move, menu, sort, onSort }: {
   profiles: Profile[]; folders: Folder[]; statuses: Map<string, State>; width: number;
   onResize: (width: number, done: boolean) => void; collapse: () => void; settings: () => void; quick: () => void;
   snippets: () => void;
   newConnection: (folderId?: string | null) => void; editConnection: (profile: Profile) => void;
   openConnection: (profile: Profile) => void; duplicateConnection: (profile: Profile) => void; deleteConnection: (profile: Profile) => void;
-  favorite: (profile: Profile) => void; newFolder: (parentId?: string | null) => void; editFolder: (folder: Folder) => void;
-  deleteFolder: (folder: Folder) => void; move: (dragged: Dragged, folderId: string | null) => void;
+  favorite: (profile: Profile) => void; newFolder: (parentId?: string | null) => void; editFolder: (folder: Folder, colorOnly?: boolean) => void;
+  deleteFolder: (folder: Folder) => void; move: (dragged: TreeItem, drop: TreeDrop) => void;
+  sort: 'manual' | 'alphabetical'; onSort: (sort: 'manual' | 'alphabetical') => void;
   menu: (state: MenuState) => void;
 }) {
   const [query, setQuery] = useState('');
   const [onlyFavorites, setOnlyFavorites] = useState(false);
   const [closed, setClosed] = useState<Set<string>>(new Set());
   const [selection, setSelection] = useState('');
-  const [drag, setDrag] = useState<Dragged | null>(null);
-  const [over, setOver] = useState<string | null>(null);
+  const drag = useRef<TreeItem | null>(null);
+  const [over, setOver] = useState<{ key: string; zone: DropZone }>();
+  const hover = useRef<{ id: string; timer: ReturnType<typeof setTimeout> } | undefined>(undefined);
+  useEffect(() => () => clearTimeout(hover.current?.timer), []);
   const needle = query.trim().toLowerCase();
+  const filtered = Boolean(onlyFavorites || needle);
   const matches = useMemo(() => profiles.filter(profile => (!onlyFavorites || profile.favorite)
-    && (!needle || [profile.name, profile.host, profile.username, profile.notes].some(text => text.toLowerCase().includes(needle)))),
+    && (!needle || [profile.name, connectionDetail(profile), profile.deviceType ?? '', profile.notes].some(text => text.toLowerCase().includes(needle)))),
   [profiles, onlyFavorites, needle]);
 
   function context(event: MouseEvent, items: MenuItem[]) {
@@ -37,43 +42,81 @@ export function Sidebar({ profiles, folders, statuses, width, onResize, collapse
     menu({ x: event.clientX || rect.left + 10, y: event.clientY || rect.bottom, items });
   }
 
-  function beginDrag(event: DragEvent, item: Dragged) {
+  function beginDrag(event: DragEvent, item: TreeItem) {
     event.stopPropagation();
     event.dataTransfer.setData(dragType, item.id);
     event.dataTransfer.effectAllowed = 'move';
-    setDrag(item);
+    drag.current = item;
   }
 
-  function canDrop(id: string | null) {
-    if (!drag || drag.id === id) return false;
-    if (drag.kind === 'profile') return profiles.find(profile => profile.id === drag.id)?.folderId !== id;
-    if (folders.find(folder => folder.id === drag.id)?.parentId === id) return false;
+  function stopHover() {
+    clearTimeout(hover.current?.timer);
+    hover.current = undefined;
+  }
+
+  function endDrag() {
+    drag.current = null;
+    setOver(undefined);
+    stopHover();
+  }
+
+  function expand(id: string) {
+    setClosed(old => { const next = new Set(old); next.delete(id); return next; });
+  }
+
+  function destination(event: DragEvent, item: TreeItem | undefined, parentId: string | null) {
+    const source = drag.current;
+    if (!source || (item?.kind === source.kind && item.id === source.id)) return;
+    const box = event.currentTarget.getBoundingClientRect();
+    const fraction = (event.clientY - box.top) / box.height;
+    const zones = sort === 'manual' && !filtered;
+    const zone: DropZone = !item || (item.kind === 'folder' && (!zones || (fraction >= 0.25 && fraction <= 0.75)))
+      ? 'inside' : fraction < (item.kind === 'folder' ? 0.25 : 0.5) ? 'before' : 'after';
+    if (zone !== 'inside' && !zones) return;
+    const id = zone === 'inside' ? item?.id ?? null : parentId;
     let parent = id;
     while (parent) {
-      if (parent === drag.id) return false;
+      if (source.kind === 'folder' && parent === source.id) return;
       parent = folders.find(folder => folder.id === parent)?.parentId ?? null;
     }
-    return true;
+    return { zone, drop: zone === 'inside' ? { parentId: id } : { parentId: id, anchor: item, side: zone } };
   }
 
-  function droppable(id: string | null) {
-    const key = id ?? 'root';
+  function droppable(item?: TreeItem, parentId: string | null = null) {
+    const key = item ? item.kind + item.id : 'root';
     return {
+      'data-drop': over?.key === key ? over.zone : undefined,
       onDragOver: (event: DragEvent) => {
-        if (!event.dataTransfer.types.includes(dragType) || !canDrop(id)) return;
-        event.preventDefault(); event.stopPropagation();
+        if (!event.dataTransfer.types.includes(dragType)) return;
+        event.stopPropagation();
+        const target = destination(event, item, parentId);
+        if (!target) { setOver(undefined); stopHover(); return; }
+        event.preventDefault();
         event.dataTransfer.dropEffect = 'move';
-        setOver(key);
+        setOver(previous => previous?.key === key && previous.zone === target.zone ? previous : { key, zone: target.zone });
+        const id = target.zone === 'inside' ? item?.id : undefined;
+        if (id && closed.has(id)) {
+          if (hover.current?.id !== id) {
+            stopHover();
+            hover.current = { id, timer: setTimeout(() => expand(id), 550) };
+          }
+        } else stopHover();
       },
       onDragLeave: (event: DragEvent) => {
         if (event.relatedTarget instanceof Node && event.currentTarget.contains(event.relatedTarget)) return;
-        setOver(active => active === key ? null : active);
+        setOver(active => active?.key === key ? undefined : active);
+        if (hover.current?.id === item?.id) stopHover();
       },
       onDrop: (event: DragEvent) => {
-        if (!drag || event.dataTransfer.getData(dragType) !== drag.id || !canDrop(id)) return;
-        event.preventDefault(); event.stopPropagation();
-        move(drag, id); setDrag(null); setOver(null);
-        if (id) setClosed(old => { const next = new Set(old); next.delete(id); return next; });
+        const source = drag.current;
+        if (!source || event.dataTransfer.getData(dragType) !== source.id) return;
+        event.stopPropagation();
+        const target = destination(event, item, parentId);
+        if (!target) return;
+        event.preventDefault();
+        move(source, target.drop);
+        endDrag();
+        if (target.zone === 'inside' && item) expand(item.id);
       },
     };
   }
@@ -99,6 +142,8 @@ export function Sidebar({ profiles, folders, statuses, width, onResize, collapse
 
   function profileRow(profile: Profile, depth: number) {
     const state = statuses.get(profile.id);
+    const DeviceIcon = connectionIcon(profile);
+    const item = { kind: 'profile', id: profile.id } as const;
     const items: MenuItem[] = [
       { label: 'Connect', icon: <Zap size={14} />, run: () => openConnection(profile) },
       { label: 'Edit connection', icon: <Pencil size={14} />, run: () => editConnection(profile) },
@@ -107,13 +152,13 @@ export function Sidebar({ profiles, folders, statuses, width, onResize, collapse
       { label: 'Delete connection', icon: <Trash2 size={14} />, run: () => deleteConnection(profile), danger: true, divider: true },
     ];
     return <div key={profile.id} className={'host-row ' + (selection === profile.id ? 'selected' : '')}
-      style={{ paddingLeft: 12 + depth * 15 }} draggable onDragStart={event => beginDrag(event, { kind: 'profile', id: profile.id })}
-      onDragEnd={() => { setDrag(null); setOver(null); }} onContextMenu={event => context(event, items)}>
-      <button type="button" className="host-main" title={profile.username + '@' + profile.host + ':' + profile.port}
+      style={{ paddingLeft: 12 + depth * 15 }} draggable onDragStart={event => beginDrag(event, item)}
+      onDragEnd={endDrag} {...droppable(item, profile.folderId)} onContextMenu={event => context(event, items)}>
+      <button type="button" className="host-main" title={connectionDetail(profile) + (profile.serial ? '' : ':' + profile.port)}
         onClick={() => setSelection(profile.id)} onDoubleClick={() => openConnection(profile)}
         onKeyDown={event => { if (event.key === 'Enter' || event.key === ' ') { event.preventDefault(); openConnection(profile); } }}>
-        <Server size={15} className="row-icon" />
-        <span className="host-name">{profile.name}<small>{profile.username}@{profile.host}</small></span>
+        <DeviceIcon size={15} className="row-icon" aria-hidden="true" data-device={profile.serial ? 'serial' : profile.deviceType ?? 'server'} />
+        <span className="host-name">{profile.name}<small>{connectionDetail(profile)}</small></span>
         <span className={'status-dot ' + (state ?? '')} title={state ?? 'Offline'} />
       </button>
       {profile.favorite && <Star size={12} className="row-star" fill="currentColor" />}
@@ -122,19 +167,29 @@ export function Sidebar({ profiles, folders, statuses, width, onResize, collapse
   }
 
   function tree(parent: string | null, depth: number) {
-    return <>
-      {folders.filter(folder => folder.parentId === parent).map(folder => {
+    const children = [
+      ...folders.filter(folder => folder.parentId === parent).map(folder => ({ kind: 'folder' as const, item: folder })),
+      ...matches.filter(profile => profile.folderId === parent).map(profile => ({ kind: 'profile' as const, item: profile })),
+    ].sort((a, b) => sort === 'manual'
+      ? (a.item.position ?? 0) - (b.item.position ?? 0) || a.item.id.localeCompare(b.item.id)
+      : a.item.name.localeCompare(b.item.name, undefined, { sensitivity: 'base', numeric: true }) || a.item.id.localeCompare(b.item.id));
+    return children.map(child => {
+        if (child.kind === 'profile') return profileRow(child.item, depth);
+        const folder = child.item;
+        const item = { kind: 'folder', id: folder.id } as const;
+        const color = folderPalette[folder.color ?? 'default'];
         const expanded = !closed.has(folder.id);
         const items: MenuItem[] = [
           { label: 'New connection here', icon: <Plus size={14} />, run: () => newConnection(folder.id) },
           { label: 'New subfolder', icon: <FolderPlus size={14} />, run: () => newFolder(folder.id) },
           { label: 'Edit folder', icon: <Pencil size={14} />, run: () => editFolder(folder) },
+          { label: 'Folder color…', icon: <Palette size={14} />, run: () => editFolder(folder, true) },
           { label: 'Delete folder', icon: <Trash2 size={14} />, run: () => deleteFolder(folder), danger: true, divider: true },
         ];
         return <div key={folder.id}>
-          <div className={'folder-row ' + (over === folder.id ? 'drop-target' : '')} style={{ paddingLeft: 6 + depth * 15 }}
-            draggable onDragStart={event => beginDrag(event, { kind: 'folder', id: folder.id })}
-            onDragEnd={() => { setDrag(null); setOver(null); }} {...droppable(folder.id)}
+          <div className="folder-row" style={{ paddingLeft: 6 + depth * 15 }}
+            draggable onDragStart={event => beginDrag(event, item)}
+            onDragEnd={endDrag} {...droppable(item, parent)}
             onContextMenu={event => context(event, items)}>
             <button type="button" className="folder-main" aria-expanded={expanded} onClick={() => setClosed(old => {
               const next = new Set(old);
@@ -142,15 +197,13 @@ export function Sidebar({ profiles, folders, statuses, width, onResize, collapse
               return next;
             })}>
               <ChevronRight className={expanded ? 'chevron expanded' : 'chevron'} size={13} />
-              {expanded ? <FolderOpen size={15} /> : <FolderClosed size={15} />}<span>{folder.name}</span>
+              {expanded ? <FolderOpen size={15} style={{ color }} /> : <FolderClosed size={15} style={{ color }} />}<span>{folder.name}</span>
             </button>
             <IconButton className="row-actions" label={'Options for folder ' + folder.name} onClick={event => context(event, items)}><Ellipsis size={15} /></IconButton>
           </div>
           {expanded && tree(folder.id, depth + 1)}
         </div>;
-      })}
-      {matches.filter(profile => profile.folderId === parent).map(profile => profileRow(profile, depth))}
-    </>;
+      });
   }
 
   const rootItems: MenuItem[] = [
@@ -161,6 +214,10 @@ export function Sidebar({ profiles, folders, statuses, width, onResize, collapse
     <header className="sidebar-header">
       <h2>Connections</h2>
       <div className="sidebar-tools">
+        <IconButton label={'Connection order: ' + sort} onClick={event => context(event, [
+          { label: (sort === 'manual' ? '✓ ' : '') + 'Manual order', run: () => onSort('manual') },
+          { label: (sort === 'alphabetical' ? '✓ ' : '') + 'Alphabetical order', run: () => onSort('alphabetical') },
+        ])}><ArrowDownUp size={15} /></IconButton>
         <IconButton label="New folder" onClick={() => newFolder()}><FolderPlus size={16} /></IconButton>
         <IconButton label="Collapse sidebar" onClick={collapse}><PanelLeftClose size={16} /></IconButton>
       </div>
@@ -176,8 +233,8 @@ export function Sidebar({ profiles, folders, statuses, width, onResize, collapse
         <button type="button" aria-pressed={onlyFavorites} onClick={() => setOnlyFavorites(true)}><Star size={13} /> Favorites</button>
       </div>
     </div>
-    <div className={'host-tree ' + (over === 'root' ? 'drop-target' : '')} {...droppable(null)} onContextMenu={event => context(event, rootItems)}>
-      {!onlyFavorites && !needle && <div className="tree-root" {...droppable(null)}>SAVED HOSTS <span>{profiles.length}</span></div>}
+    <div className="host-tree" {...droppable()} onContextMenu={event => context(event, rootItems)}>
+      {!filtered && <div className="tree-root">SAVED HOSTS <span>{profiles.length}</span></div>}
       {onlyFavorites || needle ? matches.map(profile => profileRow(profile, 0)) : tree(null, 0)}
       {!matches.length && (needle || onlyFavorites || !folders.length) && <p className="tree-empty">
         {needle ? 'No matching connections.' : onlyFavorites ? 'No favorite connections.' : 'No saved connections yet.'}</p>}

@@ -88,7 +88,11 @@ export function collectBackup(db: RelayDatabase, sections: BackupSections): Payl
 
 const neutralAppearance = appearanceOf(defaults);
 
-function identity(profile: Pick<ProfileInput, 'host' | 'port' | 'username' | 'auth' | 'keyPath'>) {
+function identity(profile: Pick<ProfileInput, 'host' | 'port' | 'username' | 'auth' | 'keyPath' | 'serial'>) {
+  if (profile.serial) {
+    const { path, baudRate, dataBits, parity, stopBits, flowControl } = profile.serial;
+    return JSON.stringify(['serial', path.toUpperCase(), baudRate, dataBits, parity, stopBits, flowControl]);
+  }
   return JSON.stringify([profile.host, profile.port, profile.username, profile.auth,
     profile.auth === 'key' ? profile.keyPath.toLowerCase() : '']);
 }

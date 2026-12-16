@@ -1,6 +1,6 @@
 import { isIP } from 'node:net';
 import { z } from 'zod';
-import { backupSections, shortcutActions, type WorkspaceNode } from '../shared/contracts';
+import { backupSections, deviceTypes, folderColors, shortcutActions, type WorkspaceNode } from '../shared/contracts';
 import { shortcutConflicts, validShortcut } from '../shared/shortcuts';
 
 const text = (length: number) => z.string().max(length).refine(value => !value.includes('\0'));
@@ -16,11 +16,22 @@ export const secret = line(1023).refine(value => Buffer.byteLength(value, 'utf8'
 export const host = z.string().trim().toLowerCase().max(253).refine(value =>
   isIP(value) > 0 || /^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)*[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.?$/i.test(value),
   'Enter a hostname or an IP address (without brackets).');
-export const folder = z.strictObject({ id, name: z.string().trim().min(1).max(100), parentId: id.nullable() });
+const position = integer(0, 1_000_000_000).optional();
+export const folder = z.strictObject({ id, name: z.string().trim().min(1).max(100), parentId: id.nullable(), color: z.enum(folderColors).optional(), position });
+export const treeItem = z.strictObject({ id, kind: z.enum(['profile', 'folder']) });
+export const treeDrop = z.strictObject({ parentId: id.nullable(), anchor: treeItem.optional(), side: z.enum(['before', 'after']).optional() })
+  .refine(value => Boolean(value.anchor) === Boolean(value.side));
+export const serial = z.strictObject({
+  path: z.string().trim().toUpperCase().regex(/^COM[1-9]\d{0,3}$/), baudRate: integer(50, 4000000),
+  dataBits: z.literal([5, 6, 7, 8]), parity: z.enum(['none', 'even', 'odd', 'mark', 'space']),
+  stopBits: z.literal([1, 1.5, 2]), flowControl: z.enum(['none', 'hardware', 'software']),
+}).refine(value => value.stopBits === 1 || (value.dataBits === 5 ? value.stopBits === 1.5 : value.stopBits === 2),
+  { path: ['stopBits'], message: 'Windows supports 1.5 stop bits with 5 data bits, or 2 stop bits with 6–8 data bits.' });
 const target = z.strictObject({
+  deviceType: z.enum(deviceTypes).optional(), startupMode: z.enum(['none', 'posix']).optional(),
   name: line(120).transform(value => value.trim()), host, port,
   username: z.string().trim().min(1).max(128).regex(/^[^\s\x00-\x1f\x7f@%]+$/, 'Enter a valid SSH username.'),
-  auth: z.enum(['agent', 'password', 'key']), keyPath: line(2048),
+  auth: z.enum(['agent', 'password', 'key', 'keyboard']), keyPath: line(2048),
   initialDirectory: line(4096), initialCommand: text(8192),
   timeout: integer(1, 120).nullable(), keepalive: integer(0, 3600).nullable(), keepaliveCount: integer(1, 20).nullable(),
 });
@@ -31,8 +42,11 @@ function checkKeyPath(value: { auth: string; keyPath: string }, context: z.Refin
   }
 }
 export const profile = target.extend({
-  id, folderId: id.nullable(), favorite: z.boolean(), notes: text(16000), secret: secret.optional(),
-}).superRefine(checkKeyPath);
+  id, folderId: id.nullable(), favorite: z.boolean(), notes: text(16000), secret: secret.optional(), position, serial: serial.optional(),
+}).superRefine((value, context) => {
+  checkKeyPath(value, context);
+  if (value.serial && (value.auth !== 'agent' || value.secret)) context.addIssue({ code: 'custom', message: 'Serial profiles do not use SSH credentials.' });
+});
 export const scheme = z.strictObject({
   name: line(160), background: color, foreground: color, cursor: color, selection: color, colors: z.array(color).length(16),
 });
@@ -42,6 +56,7 @@ export const appearance = z.strictObject({
   scheme, cursor: z.enum(['block', 'bar', 'underline']), cursorBlink: z.boolean(), opacity: integer(35, 100),
 });
 export const settings = appearance.extend({
+  connectionSort: z.enum(['manual', 'alphabetical']).optional(),
   confirmMultiline: z.boolean(),
   shortcuts: z.record(z.enum(shortcutActions), z.string().max(30).refine(validShortcut))
     .refine(bindings => !shortcutConflicts(bindings).length, 'Shortcut bindings must be unique.'),

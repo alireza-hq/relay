@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.1.0 · 2026-12-16
+
+- Added persistent mixed ordering for connections and folders, drag insertion markers, hover-to-expand nesting, and alphabetical sorting.
+- Added folder icon colors and device type icons for servers, switches, routers, firewalls, and other equipment.
+- Added native OpenSSH keyboard-interactive authentication and interactive CLI sessions for equipment without a POSIX shell.
+- Added saved Windows COM-port profiles with configurable serial line settings and access from existing tabs and split panes.
+- Added a SQLite migration that keeps existing connection IDs, encrypted credentials, settings, and workspace layouts.
+
 ## 1.0.1 · 2026-12-16
 
 - Fixed SSH connections on Windows OpenSSH versions affected by the `ssh-keyscan` key-exchange bug. Relay uses `ssh.exe` for host verification, accepts existing OpenSSH `known_hosts` entries, and prompts for unknown fingerprints. Changed host keys remain blocked.
