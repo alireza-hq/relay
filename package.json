@@ -1,7 +1,7 @@
 {
   "name": "relay",
   "productName": "Relay",
-  "version": "0.1.0",
+  "version": "1.0.0",
   "description": "Windows SSH and terminal workspace",
   "author": "Relay",
   "private": true,
@@ -14,10 +14,15 @@
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
     "test:e2e": "node tests/windows.e2e.mjs",
-    "package": "npm run typecheck && npm run build && electron-builder --win nsis --x64"
+    "package": "npm run typecheck && npm run build && electron-builder --win nsis --x64 && node scripts/checksums.mjs"
   },
   "dependencies": {
     "node-pty": "1.1.0"
+  },
+  "overrides": {
+    "tar": "8.1.9",
+    "app-builder-lib": { "minimatch": "11.0.13", "semver": "7.8.6" },
+    "@electron/universal": { "minimatch": "11.0.13" }
   },
   "devDependencies": {
     "@electron/fuses": "1.8.0",
@@ -30,7 +35,7 @@
     "@xterm/addon-search": "0.15.0",
     "@xterm/xterm": "5.5.0",
     "electron": "45.7.0",
-    "electron-builder": "26.0.12",
+    "electron-builder": "26.18.0",
     "esbuild": "0.25.10",
     "jsonc-parser": "3.3.1",
     "lucide-react": "0.544.0",
@@ -41,18 +46,32 @@
     "tailwindcss": "4.1.13",
     "tsx": "4.20.5",
     "typescript": "5.9.2",
-    "vite": "6.4.3",
-    "zod": "4.1.11"
+    "vite": "6.4.6",
+    "zod": "4.6.7"
   },
   "build": {
     "appId": "app.relay.desktop",
-    "directories": { "output": "release" },
-    "files": ["dist/main/**", "dist/renderer/**", "package.json"],
-    "extraResources": [
-      { "from": "dist/native", "to": "native" },
-      { "from": "src/renderer/assets/NerdFonts-LICENSE.txt", "to": "licenses/NerdFonts-LICENSE.txt" }
+    "directories": {
+      "output": "release/v1.0.0"
+    },
+    "files": [
+      "dist/main/**",
+      "dist/renderer/**",
+      "package.json"
     ],
-    "asarUnpack": ["node_modules/node-pty/**"],
+    "extraResources": [
+      {
+        "from": "dist/native",
+        "to": "native"
+      },
+      {
+        "from": "src/renderer/assets/NerdFonts-LICENSE.txt",
+        "to": "licenses/NerdFonts-LICENSE.txt"
+      }
+    ],
+    "asarUnpack": [
+      "node_modules/node-pty/**"
+    ],
     "npmRebuild": false,
     "win": {
       "executableName": "Relay",
@@ -61,6 +80,7 @@
     },
     "nsis": {
       "oneClick": false,
+      "differentialPackage": false,
       "allowToChangeInstallationDirectory": true,
       "installerIcon": "dist/native/relay.ico",
       "uninstallerIcon": "dist/native/relay.ico"

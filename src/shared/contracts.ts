@@ -11,9 +11,14 @@ export interface Scheme {
 }
 
 export interface Settings {
+  confirmMultiline: boolean;
+  shortcuts: Shortcuts;
   defaultShell: string;
   fontFamily: string;
   fontSize: number;
+  fontWeight: number;
+  lineHeight: number;
+  letterSpacing: number;
   scheme: Scheme;
   cursor: Cursor;
   cursorBlink: boolean;
@@ -66,7 +71,7 @@ export type SessionRequest =
 
 export type State = 'connecting' | 'active' | 'reconnecting' | 'closed' | 'failed';
 export type SessionEvent =
-  | { id: string; type: 'data'; data: string }
+  | { id: string; type: 'data'; data: string; delivery: number }
   | { id: string; type: 'state'; state: State; message?: string };
 
 export interface SessionStart {
@@ -76,12 +81,40 @@ export interface SessionStart {
   rows: number;
   test: boolean;
   credentialProfileId?: string;
+  restoring?: boolean;
+}
+
+export const shortcutActions = ['palette', 'newTab', 'closeTab', 'nextTab', 'previousTab', 'sidebar', 'splitVertical',
+  'splitHorizontal', 'nextPane', 'previousPane', 'maximizePane', 'closePane', 'reconnect', 'snippets', 'settings'] as const;
+export type ShortcutAction = typeof shortcutActions[number];
+export type Shortcuts = Record<ShortcutAction, string>;
+export type SplitAxis = 'horizontal' | 'vertical';
+export type RestorableRequest = Extract<SessionRequest, { kind: 'local' | 'saved' }> | { kind: 'empty' };
+export interface WorkspacePane { kind: 'pane'; id: string; title: string; request: RestorableRequest }
+export interface WorkspaceSplit { kind: 'split'; id: string; axis: SplitAxis; ratio: number; first: WorkspaceNode; second: WorkspaceNode }
+export type WorkspaceNode = WorkspacePane | WorkspaceSplit;
+export interface WorkspaceTab { id: string; title: string; activePane: string; maximized?: string; root: WorkspaceNode }
+export interface Workspace { tabs: WorkspaceTab[]; activeTab: string }
+export interface Snippet {
+  id: string; name: string; description: string; command: string; favorite: boolean;
+  scope: { kind: 'global' } | { kind: 'server' | 'folder'; id: string };
+}
+export type Appearance = Pick<Settings, 'fontFamily' | 'fontSize' | 'fontWeight' | 'lineHeight' | 'letterSpacing'
+  | 'scheme' | 'cursor' | 'cursorBlink' | 'opacity'>;
+export interface TerminalProfile { id: string; name: string; appearance: Appearance }
+export const backupSections = ['connections', 'folders', 'favorites', 'snippets', 'settings', 'terminalProfiles', 'workspace', 'credentials'] as const;
+export type BackupSections = Record<typeof backupSections[number], boolean>;
+export interface BackupPreview {
+  token: string;
+  sections: BackupSections;
+  counts: { folders: number; connections: number; snippets: number; terminalProfiles: number; tabs: number; credentials: number };
+  duplicates: { folders: number; connections: number; snippets: number; terminalProfiles: number };
 }
 
 export interface ImportCandidate {
   id: string;
   name: string;
-  settings: Partial<Pick<Settings, 'fontFamily' | 'fontSize' | 'scheme' | 'cursor' | 'opacity'>>;
+  settings: Partial<Appearance>;
 }
 
 export interface Snapshot {
@@ -90,6 +123,9 @@ export interface Snapshot {
   settings: Settings;
   shells: Shell[];
   hostKeys: HostKey[];
+  workspace: Workspace | null;
+  snippets: Snippet[];
+  terminalProfiles: TerminalProfile[];
 }
 
 export type Result<T> = { ok: true; value: T } | { ok: false; error: { code: string; message: string } };
@@ -105,6 +141,15 @@ export interface RelayApi {
   saveFolder: Call<Folder, [Folder]>;
   deleteFolder: Call<void, [string]>;
   saveSettings: Call<Settings, [Settings]>;
+  saveWorkspace: (workspace: Workspace) => void;
+  saveSnippet: Call<Snippet, [Snippet]>;
+  deleteSnippet: Call<void, [string]>;
+  saveTerminalProfile: Call<TerminalProfile, [TerminalProfile]>;
+  deleteTerminalProfile: Call<void, [string]>;
+  exportBackup: Call<boolean, [BackupSections, string]>;
+  previewBackup: Call<BackupPreview | null, [string]>;
+  applyBackup: Call<Snapshot, [string, 'merge' | 'replace']>;
+  cancelBackup: Call<void>;
   inspectTerminal: Call<{ profiles: ImportCandidate[]; fonts: string[] }>;
   forgetHost: Call<void, [string, number]>;
   pickKey: Call<string | null>;
@@ -115,6 +160,7 @@ export interface RelayApi {
   closeSession: Call<void, [string]>;
   input: (id: string, data: string) => void;
   resize: (id: string, cols: number, rows: number) => void;
+  acknowledge: (id: string, delivery: number) => void;
   copy: (data: string) => void;
   paste: Call<string>;
   approveWindowClose: Call<void>;

@@ -9,4 +9,7 @@ declare global {
 }
 const root = document.getElementById('root');
 if (!root) throw new Error('Missing application root');
-createRoot(root).render(<App />);
+const application = createRoot(root);
+// Load the symbol fallback before xterm measures its glyph widths.
+void document.fonts.load('14px "Relay Nerd Symbols"', '\ue0b0').catch(() => undefined)
+  .then(() => application.render(<App />));

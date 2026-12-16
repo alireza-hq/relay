@@ -4,10 +4,12 @@ import { FitAddon } from '@xterm/addon-fit';
 import { SearchAddon } from '@xterm/addon-search';
 import { ArrowDown, ArrowUp, Clipboard, Copy, Search, X } from 'lucide-react';
 import type { Settings, State } from '../shared/contracts';
-import { IconButton, type MenuState, value } from './ui';
+import { cleanClipboard, multipleLines } from '../shared/terminal-input';
+import { Confirm, IconButton, type MenuState, value } from './ui';
 
 export interface TerminalHandle {
-  write: (data: string) => void;
+  write: (data: string, done: () => void) => void;
+  snippet: (text: string, execute: boolean) => boolean;
   focus: () => void;
   search: () => void;
   dimensions: () => { cols: number; rows: number };
@@ -16,8 +18,8 @@ export interface TerminalHandle {
 const colorNames = ['black', 'red', 'green', 'yellow', 'blue', 'magenta', 'cyan', 'white',
   'brightBlack', 'brightRed', 'brightGreen', 'brightYellow', 'brightBlue', 'brightMagenta', 'brightCyan', 'brightWhite'] as const;
 
-export function TerminalView({ id, visible, settings, state, register, onSize, menu, error }: {
-  id: string; visible: boolean; settings: Settings; state: State;
+export function TerminalView({ id, visible, focused, onFocus, settings, state, register, onSize, menu, error }: {
+  id: string; visible: boolean; focused: boolean; onFocus: () => void; settings: Settings; state: State;
   register: (id: string, terminal: TerminalHandle | null) => void;
   onSize: (id: string, cols: number, rows: number) => void;
   menu: (state: MenuState) => void; error: (error: unknown) => void;
@@ -28,10 +30,19 @@ export function TerminalView({ id, visible, settings, state, register, onSize, m
   const fit = useRef<FitAddon>(null);
   const addon = useRef<SearchAddon>(null);
   const current = useRef(settings);
+  const shown = useRef(visible);
+  shown.current = visible;
   current.current = settings;
   const [searchOpen, setSearchOpen] = useState(false);
   const [query, setQuery] = useState('');
   const [found, setFound] = useState('');
+  const [confirmPaste, setConfirmPaste] = useState<string>();
+
+  function pasteText(text: string) {
+    const safe = cleanClipboard(text);
+    if (multipleLines(safe) && !term.current?.modes.bracketedPasteMode) setConfirmPaste(safe);
+    else term.current?.paste(safe);
+  }
 
   function renderOptions(terminal: Terminal) {
     const options = current.current;
@@ -45,6 +56,7 @@ export function TerminalView({ id, visible, settings, state, register, onSize, m
     terminal.options = {
       theme, fontFamily: '"' + options.fontFamily.replace(/["\\]/g, '') + '", "Relay Nerd Symbols", "Cascadia Mono", Consolas, monospace',
       fontSize: options.fontSize, cursorStyle: options.cursor, cursorBlink: options.cursorBlink, scrollback: options.scrollback,
+      fontWeight: options.fontWeight, lineHeight: options.lineHeight, letterSpacing: options.letterSpacing,
     };
   }
 
@@ -62,8 +74,14 @@ export function TerminalView({ id, visible, settings, state, register, onSize, m
     terminal.loadAddon(fitting);
     terminal.loadAddon(search);
     terminal.open(element);
-    const observer = new ResizeObserver(() => fitting.fit());
+    let frame = 0;
+    const observer = new ResizeObserver(() => {
+      if (!shown.current || frame) return;
+      frame = requestAnimationFrame(() => { frame = 0; fitting.fit(); });
+    });
     observer.observe(element);
+    terminal.parser.registerOscHandler(8, () => true);
+    terminal.parser.registerOscHandler(52, () => true);
     terminal.onResize(({ cols, rows }) => {
       window.relay.resize(id, cols, rows);
       onSize(id, cols, rows);
@@ -87,7 +105,7 @@ export function TerminalView({ id, visible, settings, state, register, onSize, m
       if (!['c', 'v', 'f'].includes(key)) return true;
       event.preventDefault();
       if (key === 'c' && terminal.hasSelection()) window.relay.copy(terminal.getSelection());
-      if (key === 'v') void value(window.relay.paste()).then(text => terminal.paste(text)).catch(error);
+      if (key === 'v') void value(window.relay.paste()).then(pasteText).catch(error);
       if (key === 'f') setSearchOpen(true);
       return false;
     });
@@ -96,19 +114,29 @@ export function TerminalView({ id, visible, settings, state, register, onSize, m
     });
     fitting.fit();
     register(id, {
-      write: data => terminal.write(data), focus: () => terminal.focus(),
+      write: (data, done) => terminal.write(data, done), focus: () => terminal.focus(),
+      snippet: (text, execute) => {
+        const safe = cleanClipboard(text);
+        const bracketed = terminal.modes.bracketedPasteMode;
+        if (!execute && /[\r\n\t]/.test(safe) && !bracketed) return false;
+        terminal.paste(safe);
+        if (execute) terminal.input('\r', true);
+        terminal.focus();
+        return true;
+      },
       search: () => { setSearchOpen(true); searchField.current?.focus(); },
       dimensions: () => ({ cols: terminal.cols, rows: terminal.rows }),
     });
-    return () => { observer.disconnect(); register(id, null); terminal.dispose(); };
+    return () => { cancelAnimationFrame(frame); observer.disconnect(); register(id, null); term.current = null; terminal.dispose(); };
   }, [id, register, onSize, error]);
 
   useEffect(() => {
     if (term.current) renderOptions(term.current);
     if (visible) fit.current?.fit();
-  }, [settings, visible]);
+  }, [settings.scheme, settings.fontFamily, settings.fontSize, settings.fontWeight, settings.lineHeight, settings.letterSpacing,
+    settings.cursor, settings.cursorBlink, settings.scrollback, settings.opacity, visible]);
 
-  useEffect(() => { if (visible) term.current?.focus(); }, [visible]);
+  useEffect(() => { if (visible && focused) term.current?.focus(); }, [visible, focused]);
 
   useEffect(() => { if (searchOpen) searchField.current?.focus(); }, [searchOpen]);
 
@@ -127,8 +155,16 @@ export function TerminalView({ id, visible, settings, state, register, onSize, m
     setSearchOpen(false); addon.current?.clearDecorations(); term.current?.focus();
   }
 
-  const paste = () => void value(window.relay.paste()).then(text => { term.current?.paste(text); term.current?.focus(); }).catch(error);
+  const paste = () => void value(window.relay.paste()).then(text => { pasteText(text); term.current?.focus(); }).catch(error);
   return <section className={'terminal-view ' + (visible ? '' : 'terminal-hidden')} aria-hidden={!visible}
+    onFocusCapture={onFocus} onPointerDown={onFocus}
+    onPasteCapture={event => {
+      if (event.target === searchField.current) return;
+      event.preventDefault();
+      event.stopPropagation();
+      pasteText(event.clipboardData.getData('text/plain').slice(0, 4_000_000));
+    }}
+    onDrop={event => event.preventDefault()}
     style={{ backgroundColor: settings.scheme.background + Math.round(settings.opacity * 2.55).toString(16).padStart(2, '0') }}>
     <div className="terminal-canvas" ref={panel} data-session-state={state} onContextMenu={event => {
       event.preventDefault();
@@ -161,5 +197,13 @@ export function TerminalView({ id, visible, settings, state, register, onSize, m
       <IconButton label="Next match" onClick={() => find(query)}><ArrowDown size={14} /></IconButton>
       <IconButton label="Close terminal search" onClick={closeSearch}><X size={15} /></IconButton>
     </div>}
+    {confirmPaste !== undefined && <Confirm title="Paste multiple lines?" label="Paste lines"
+      text="This terminal has bracketed paste disabled. Pasting these lines can submit commands."
+      onClose={() => setConfirmPaste(undefined)} onConfirm={() => {
+        const text = confirmPaste;
+        setConfirmPaste(undefined);
+        term.current?.paste(text);
+        term.current?.focus();
+      }} />}
   </section>;
 }

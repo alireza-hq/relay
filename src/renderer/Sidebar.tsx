@@ -1,5 +1,5 @@
 import { useMemo, useState, type DragEvent, type MouseEvent, type PointerEvent } from 'react';
-import { ChevronRight, Copy, Ellipsis, FolderClosed, FolderOpen, FolderPlus, PanelLeftClose, Pencil,
+import { ChevronRight, Copy, Ellipsis, FileCode, FolderClosed, FolderOpen, FolderPlus, PanelLeftClose, Pencil,
   Plus, Search, Server, Settings2, Star, Trash2, X, Zap } from 'lucide-react';
 import type { Folder, Profile, State } from '../shared/contracts';
 import type { MenuItem, MenuState } from './ui';
@@ -8,10 +8,11 @@ import { IconButton } from './ui';
 type Dragged = { kind: 'profile' | 'folder'; id: string };
 const dragType = 'application/x-relay-host-tree';
 
-export function Sidebar({ profiles, folders, statuses, width, onResize, collapse, settings, quick, newConnection, editConnection,
+export function Sidebar({ profiles, folders, statuses, width, onResize, collapse, settings, quick, snippets, newConnection, editConnection,
   openConnection, duplicateConnection, deleteConnection, favorite, newFolder, editFolder, deleteFolder, move, menu }: {
   profiles: Profile[]; folders: Folder[]; statuses: Map<string, State>; width: number;
   onResize: (width: number, done: boolean) => void; collapse: () => void; settings: () => void; quick: () => void;
+  snippets: () => void;
   newConnection: (folderId?: string | null) => void; editConnection: (profile: Profile) => void;
   openConnection: (profile: Profile) => void; duplicateConnection: (profile: Profile) => void; deleteConnection: (profile: Profile) => void;
   favorite: (profile: Profile) => void; newFolder: (parentId?: string | null) => void; editFolder: (folder: Folder) => void;
@@ -182,7 +183,8 @@ export function Sidebar({ profiles, folders, statuses, width, onResize, collapse
         {needle ? 'No matching connections.' : onlyFavorites ? 'No favorite connections.' : 'No saved connections yet.'}</p>}
     </div>
     <footer className="sidebar-footer">
-      <button type="button" onClick={quick}><Zap size={15} /> Quick connect <kbd>Ctrl K</kbd></button>
+      <button type="button" onClick={quick}><Zap size={15} /> Quick connect</button>
+      <button type="button" onClick={snippets}><FileCode size={15} /> Snippets</button>
       <button type="button" onClick={settings}><Settings2 size={15} /> Settings</button>
     </footer>
     <div role="separator" aria-label="Resize sidebar" aria-orientation="vertical" aria-valuenow={width} aria-valuemin={204} aria-valuemax={440}

@@ -1,5 +1,7 @@
 import { isIP } from 'node:net';
 import { z } from 'zod';
+import { backupSections, shortcutActions, type WorkspaceNode } from '../shared/contracts';
+import { shortcutConflicts, validShortcut } from '../shared/shortcuts';
 
 const text = (length: number) => z.string().max(length).refine(value => !value.includes('\0'));
 const line = (length: number) => text(length).refine(value => !/[\r\n]/.test(value));
@@ -23,7 +25,8 @@ const target = z.strictObject({
   timeout: integer(1, 120).nullable(), keepalive: integer(0, 3600).nullable(), keepaliveCount: integer(1, 20).nullable(),
 });
 function checkKeyPath(value: { auth: string; keyPath: string }, context: z.RefinementCtx) {
-  if (value.auth === 'key' && !/^(?:[a-z]:[\\/]|\\\\[^\\.])/i.test(value.keyPath)) {
+  if (value.auth === 'key' && (!/^(?:[a-z]:[\\/]|\\\\[a-z0-9][a-z0-9._-]*\\[^\\/]+)/i.test(value.keyPath)
+    || /[\x00-\x1f"<>|*?]/.test(value.keyPath) || value.keyPath.slice(2).includes(':'))) {
     context.addIssue({ code: 'custom', path: ['keyPath'], message: 'Choose an absolute Windows private-key path.' });
   }
 }
@@ -33,18 +36,75 @@ export const profile = target.extend({
 export const scheme = z.strictObject({
   name: line(160), background: color, foreground: color, cursor: color, selection: color, colors: z.array(color).length(16),
 });
-export const settings = z.strictObject({
-  defaultShell: line(160), fontFamily: line(160).refine(value => value.trim().length > 0), fontSize: z.number().finite().min(8).max(40),
+export const appearance = z.strictObject({
+  fontFamily: line(160).refine(value => value.trim().length > 0), fontSize: z.number().finite().min(8).max(40),
+  fontWeight: integer(100, 900), lineHeight: z.number().min(1).max(1.6), letterSpacing: z.number().min(-1).max(4),
   scheme, cursor: z.enum(['block', 'bar', 'underline']), cursorBlink: z.boolean(), opacity: integer(35, 100),
+});
+export const settings = appearance.extend({
+  confirmMultiline: z.boolean(),
+  shortcuts: z.record(z.enum(shortcutActions), z.string().max(30).refine(validShortcut))
+    .refine(bindings => !shortcutConflicts(bindings).length, 'Shortcut bindings must be unique.'),
+  defaultShell: line(160),
   scrollback: integer(0, 100000), copyOnSelect: z.boolean(), rightClick: z.enum(['menu', 'paste']),
   confirmClose: z.boolean(), sidebarWidth: integer(204, 440), sidebarCollapsed: z.boolean(),
   timeout: integer(1, 120), keepalive: integer(0, 3600), keepaliveCount: integer(1, 20), reconnect: integer(0, 5),
 });
 export const start = z.strictObject({
-  id, cols, rows, test: z.boolean(), credentialProfileId: id.optional(),
+  id, cols, rows, test: z.boolean(), credentialProfileId: id.optional(), restoring: z.boolean().optional(),
   request: z.discriminatedUnion('kind', [
     z.strictObject({ kind: z.literal('local'), shellId: line(160) }),
     z.strictObject({ kind: z.literal('saved'), profileId: id }),
     z.strictObject({ kind: z.literal('quick'), target: target.superRefine(checkKeyPath), secret: secret.optional() }),
   ]),
 });
+
+export const snippet = z.strictObject({
+  id, name: z.string().trim().min(1).max(120), description: text(4000), favorite: z.boolean(),
+  command: z.string().min(1).max(32768).refine(value => !!value.trim() && !/[\x00-\x08\x0b\x0c\x0e-\x1f\x7f-\x9f]/.test(value),
+    'Snippet commands must contain text and may use tabs and line breaks.'),
+  scope: z.union([z.strictObject({ kind: z.literal('global') }), z.strictObject({ kind: z.enum(['server', 'folder']), id })]),
+});
+export const terminalProfile = z.strictObject({ id, name: z.string().trim().min(1).max(100), appearance });
+export const bounds = z.strictObject({ x: integer(-100000, 100000), y: integer(-100000, 100000),
+  width: integer(760, 16000), height: integer(480, 16000), maximized: z.boolean() });
+export const sections = z.record(z.enum(backupSections), z.boolean());
+export const backupPassword = z.string().min(12).max(1024);
+
+const request = z.discriminatedUnion('kind', [
+  z.strictObject({ kind: z.literal('local'), shellId: line(160) }),
+  z.strictObject({ kind: z.literal('saved'), profileId: id }),
+  z.strictObject({ kind: z.literal('empty') }),
+]);
+function workspaceNode(depth: number): z.ZodType<WorkspaceNode> {
+  const pane = z.strictObject({ kind: z.literal('pane'), id, title: line(120), request });
+  if (!depth) return pane;
+  const child = z.lazy(() => workspaceNode(depth - 1));
+  return z.discriminatedUnion('kind', [pane, z.strictObject({
+    kind: z.literal('split'), id, axis: z.enum(['horizontal', 'vertical']), ratio: z.number().min(0.1).max(0.9),
+    first: child, second: child,
+  })]);
+}
+export const workspace = z.strictObject({
+  activeTab: z.union([id, z.literal('')]),
+  tabs: z.array(z.strictObject({ id, title: line(120), activePane: id, maximized: id.optional(), root: workspaceNode(31) })).max(32),
+}).refine(record => {
+  const ids = new Set<string>();
+  const tabIds = new Set(record.tabs.map(tab => tab.id));
+  let paneCount = 0;
+  for (const tab of record.tabs) {
+    if (ids.has(tab.id)) return false;
+    ids.add(tab.id);
+    const stack = [tab.root];
+    const panes = new Set<string>();
+    while (stack.length) {
+      const node = stack.pop()!;
+      if (ids.has(node.id)) return false;
+      ids.add(node.id);
+      if (node.kind === 'split') stack.push(node.first, node.second);
+      else { panes.add(node.id); paneCount++; }
+    }
+    if (!panes.has(tab.activePane) || tab.maximized && !panes.has(tab.maximized)) return false;
+  }
+  return paneCount <= 32 && (record.tabs.length ? tabIds.has(record.activeTab) : record.activeTab === '');
+}, 'The workspace contains duplicate IDs or an invalid pane layout.');

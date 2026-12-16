@@ -1,4 +1,11 @@
-import type { Scheme, Settings, Target } from './contracts';
+import type { Appearance, Scheme, Settings, Shortcuts, Target } from './contracts';
+
+export const defaultShortcuts: Shortcuts = {
+  palette: 'Ctrl+K', newTab: 'Ctrl+Shift+T', closeTab: 'Ctrl+Shift+W', nextTab: 'Ctrl+Tab', previousTab: 'Ctrl+Shift+Tab',
+  sidebar: 'Ctrl+Shift+B', splitVertical: 'Ctrl+Shift+D', splitHorizontal: 'Ctrl+Shift+H',
+  nextPane: 'Ctrl+Shift+Right', previousPane: 'Ctrl+Shift+Left', maximizePane: 'Ctrl+Shift+M',
+  closePane: 'Ctrl+Shift+Q', reconnect: 'Ctrl+Shift+R', snippets: 'Ctrl+Shift+J', settings: 'Ctrl+,',
+};
 
 export const tokyoNight: Scheme = {
   name: 'Tokyo Night', background: '#1a1b26', foreground: '#c0caf5', cursor: '#c0caf5', selection: '#33467c',
@@ -15,11 +22,18 @@ export const schemes: Scheme[] = [
 ];
 
 export const defaults: Settings = {
-  defaultShell: '', fontFamily: 'CaskaydiaCove Nerd Font Mono', fontSize: 14, scheme: tokyoNight, cursor: 'bar',
+  confirmMultiline: true, shortcuts: defaultShortcuts,
+  defaultShell: '', fontFamily: 'CaskaydiaCove Nerd Font Mono', fontSize: 14, fontWeight: 400, lineHeight: 1, letterSpacing: 0,
+  scheme: tokyoNight, cursor: 'bar',
   cursorBlink: true, opacity: 100, scrollback: 10000, copyOnSelect: false, rightClick: 'menu',
   confirmClose: true, sidebarWidth: 268, sidebarCollapsed: false, timeout: 15,
   keepalive: 30, keepaliveCount: 3, reconnect: 0,
 };
+
+export function appearanceOf(settings: Settings): Appearance {
+  const { fontFamily, fontSize, fontWeight, lineHeight, letterSpacing, scheme, cursor, cursorBlink, opacity } = settings;
+  return { fontFamily, fontSize, fontWeight, lineHeight, letterSpacing, scheme, cursor, cursorBlink, opacity };
+}
 
 export const blankTarget: Target = {
   name: '', host: '', port: 22, username: '', auth: 'agent', keyPath: '',

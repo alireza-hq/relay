@@ -19,6 +19,7 @@ export const home = process.env.USERPROFILE ?? windows;
 export type DetectedShell = Shell & { file: string; args: string[] };
 
 export async function detectShells(): Promise<DetectedShell[]> {
+  const wslShells = detectWsl();
   const shells: DetectedShell[] = [];
   const pwshCandidates = [
     join(process.env.ProgramW6432 ?? process.env.ProgramFiles ?? 'C:\\Program Files', 'PowerShell', '7', 'pwsh.exe'),
@@ -39,6 +40,11 @@ export async function detectShells(): Promise<DetectedShell[]> {
   if (existsSync(powershell)) shells.push({ id: 'powershell', label: 'Windows PowerShell', kind: 'powershell', file: powershell, args: ['-NoLogo'] });
   const cmd = join(system, 'cmd.exe');
   if (existsSync(cmd)) shells.push({ id: 'cmd', label: 'Command Prompt', kind: 'cmd', file: cmd, args: [] });
+  return [...shells, ...await wslShells];
+}
+
+async function detectWsl(): Promise<DetectedShell[]> {
+  const shells: DetectedShell[] = [];
   const wsl = join(system, 'wsl.exe');
   if (existsSync(wsl)) {
     try {
@@ -76,8 +82,14 @@ export function parseTerminalProfiles(source: string, label: string): ImportCand
     const settings: ImportCandidate['settings'] = {};
     const family = font.face ?? merged.fontFace;
     const size = font.size ?? merged.fontSize;
+    const weights: Record<string, number> = {
+      thin: 100, extralight: 200, light: 300, semilight: 350, normal: 400, medium: 500,
+      semibold: 600, bold: 700, extrabold: 800, black: 900,
+    };
+    const weight = typeof font.weight === 'string' ? weights[font.weight.replace(/[- ]/g, '').toLowerCase()] : font.weight;
     if (typeof family === 'string' && family.trim().length && family.length <= 160 && !/[\r\n\0]/.test(family)) settings.fontFamily = family;
     if (typeof size === 'number') settings.fontSize = Math.round(Math.max(8, Math.min(40, size * 4 / 3)) * 10) / 10;
+    if (typeof weight === 'number' && Number.isFinite(weight)) settings.fontWeight = Math.round(Math.max(100, Math.min(900, weight)));
     const cursor = { bar: 'bar', vintage: 'block', underscore: 'underline', filledBox: 'block', emptyBox: 'block', doubleUnderscore: 'underline' } as const;
     if (typeof merged.cursorShape === 'string') settings.cursor = cursor[merged.cursorShape as keyof typeof cursor];
     const opacity = merged.opacity ?? (typeof merged.acrylicOpacity === 'number' ? merged.acrylicOpacity * 100 : undefined);

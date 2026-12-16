@@ -1,26 +1,31 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { AlertTriangle, ArrowUpRight, CircleHelp, Copy, FolderPlus, PanelLeftOpen, Pencil, Plus, RotateCw, Search,
-  Server, Settings2, ShieldCheck, Terminal, Unplug, X, Zap } from 'lucide-react';
-import type { Folder, Profile, SessionRequest, SessionStart, Settings, Shell, Snapshot, State, Target, TrustRequest } from '../shared/contracts';
+import { AlertTriangle, ArrowUpRight, CircleHelp, Command, Copy, FolderPlus, Maximize2, PanelLeftOpen, Pencil,
+  Plus, RotateCw, Search, Server, Settings2, ShieldCheck, Split, Terminal, Unplug, X, Zap } from 'lucide-react';
+import type { Folder, Profile, SessionStart, Settings, Shell, Snapshot, Snippet, SplitAxis, State, Target,
+  TrustRequest, WorkspacePane, WorkspaceTab } from '../shared/contracts';
 import { defaults } from '../shared/defaults';
+import { changeNode, panes } from '../shared/layout';
+import { shortcutFor } from '../shared/shortcuts';
+import { cleanClipboard, multipleLines } from '../shared/terminal-input';
+import { BackupDialog } from './BackupDialog';
 import { ConnectionForm, folderPath, type Editor } from './ConnectionForm';
+import { Palette, type PaletteItem } from './Palette';
+import { PaneBoard } from './PaneBoard';
 import { SettingsForm } from './SettingsForm';
 import { Sidebar } from './Sidebar';
-import { TabBar, type Tab } from './TabBar';
-import { TerminalView, type TerminalHandle } from './TerminalView';
+import { SnippetManager, snippetScope } from './SnippetManager';
+import { TabBar } from './TabBar';
+import { live, useWorkspace, type SplitTarget } from './useWorkspace';
 import { Confirm, IconButton, Menu, Modal, message, value, type MenuState } from './ui';
 
 type TestState = { text: string; waiting: boolean; success?: boolean };
 type Confirmation = { title: string; text: string; label: string; run: () => void };
 type TextEdit = { title: string; label: string; initial: string; save: (text: string, parent: string | null) => Promise<void>;
   folder?: { id?: string; parentId: string | null } };
-const live = (state: State) => state === 'active' || state === 'connecting' || state === 'reconnecting';
 
 export function App() {
   const [snapshot, setSnapshot] = useState<Snapshot>();
   const [settings, setSettings] = useState<Settings>(defaults);
-  const [tabs, setTabs] = useState<Tab[]>([]);
-  const [active, setActive] = useState('');
   const [menu, setMenu] = useState<MenuState>();
   const [editor, setEditor] = useState<Editor>();
   const [showSettings, setShowSettings] = useState(false);
@@ -29,63 +34,28 @@ export function App() {
   const [approvals, setApprovals] = useState<TrustRequest[]>([]);
   const [problem, setProblem] = useState('');
   const [testState, setTestState] = useState<TestState>();
-  const [dimensions, setDimensions] = useState<Record<string, string>>({});
-  const handles = useRef(new Map<string, TerminalHandle>());
-  const pending = useRef(new Map<string, SessionRequest>());
+  const [palette, setPalette] = useState<'commands' | SplitTarget>();
+  const [showSnippets, setShowSnippets] = useState(false);
+  const [backup, setBackup] = useState<'import' | 'export'>();
+  const [drafts, setDrafts] = useState<Record<string, Snippet>>({});
   const testId = useRef<string | undefined>(undefined);
-
+  const hotkey = useRef<(event: KeyboardEvent) => void>(() => undefined);
   const toast = useCallback((error: unknown) => setProblem(message(error)), []);
   const clearMenu = useCallback(() => setMenu(undefined), []);
-
-  const setSize = useCallback((id: string, cols: number, rows: number) => {
-    const size = cols + ' × ' + rows;
-    setDimensions(previous => previous[id] === size ? previous : { ...previous, [id]: size });
-  }, []);
-
-  const register = useCallback((id: string, terminal: TerminalHandle | null) => {
-    if (!terminal) { handles.current.delete(id); return; }
-    handles.current.set(id, terminal);
-    const request = pending.current.get(id);
-    if (!request) return;
-    pending.current.delete(id);
-    const { cols, rows } = terminal.dimensions();
-    setSize(id, cols, rows);
-    void value(window.relay.startSession({ id, request, cols, rows, test: false })).catch(error => {
-      setTabs(previous => previous.map(tab => tab.id === id ? { ...tab, state: 'failed', message: message(error) } : tab));
-    });
-  }, [setSize]);
-
-  const open = useCallback((title: string, request: SessionRequest, existingId?: string) => {
-    const id = existingId ?? crypto.randomUUID();
-    const publicRequest = request.kind === 'quick' ? { kind: 'quick' as const, target: request.target } : request;
-    if (existingId) {
-      const terminal = handles.current.get(id);
-      const size = terminal?.dimensions() ?? { cols: 80, rows: 24 };
-      void value(window.relay.closeSession(id)).then(() => value(window.relay.startSession({ id, request, ...size, test: false })))
-        .catch(error => {
-          setTabs(previous => previous.map(tab => tab.id === id ? { ...tab, state: 'failed', message: message(error) } : tab));
-        });
-      setTabs(previous => previous.map(tab => tab.id === id ? { ...tab, request: publicRequest, state: 'connecting', message: undefined } : tab));
-    } else {
-      pending.current.set(id, request);
-      setTabs(previous => [...previous, { id, title, request: publicRequest, state: 'connecting' }]);
-    }
-    setActive(id);
-  }, []);
+  const workspace = useWorkspace(toast);
+  const { open, restore, event: sessionEvent } = workspace;
+  const { tabs, activeTab } = workspace.layout;
+  const tab = tabs.find(item => item.id === activeTab);
+  const current = tab && panes(tab.root).find(pane => pane.id === tab.activePane);
+  const activeState = current && workspace.runtime[current.id];
 
   useEffect(() => {
     const unsubscribe = window.relay.onSession(event => {
-      if (event.type === 'data') { handles.current.get(event.id)?.write(event.data); return; }
-      if (event.id === testId.current) {
+      if (event.type === 'state' && event.id === testId.current) {
         const finished = event.state === 'closed' || event.state === 'failed';
-        setTestState({
-          text: event.message || 'Testing SSH authentication…', waiting: !finished,
-          success: event.state === 'closed',
-        });
+        setTestState({ text: event.message || 'Testing SSH authentication…', waiting: !finished, success: event.state === 'closed' });
         if (finished) testId.current = undefined;
-        return;
-      }
-      setTabs(previous => previous.map(tab => tab.id === event.id ? { ...tab, state: event.state, message: event.message } : tab));
+      } else sessionEvent(event);
     });
     const onTrust = window.relay.onTrust(event => setApprovals(previous =>
       event.type === 'request' ? [...previous, event.request] : previous.filter(item => item.id !== event.id)));
@@ -93,14 +63,19 @@ export function App() {
       setConfirm({ title: 'Close Relay?', text: 'Closing Relay will end all live terminal sessions.', label: 'Close Relay',
         run: () => { void value(window.relay.approveWindowClose()).catch(toast); } });
     });
+    const onKey = (event: KeyboardEvent) => hotkey.current(event);
+    document.addEventListener('keydown', onKey, true);
     void value(window.relay.snapshot()).then(data => {
       setSnapshot(data);
       setSettings(data.settings);
-      const shell = data.shells.find(candidate => candidate.id === data.settings.defaultShell) ?? data.shells[0];
-      if (shell) open(shell.label, { kind: 'local', shellId: shell.id });
+      restore(data.workspace);
+      if (!data.workspace) {
+        const shell = data.shells.find(candidate => candidate.id === data.settings.defaultShell) ?? data.shells[0];
+        if (shell) open(shell.label, { kind: 'local', shellId: shell.id });
+      }
     }).catch(toast);
-    return () => { unsubscribe(); onTrust(); onClose(); };
-  }, [open, toast]);
+    return () => { unsubscribe(); onTrust(); onClose(); document.removeEventListener('keydown', onKey, true); };
+  }, [open, restore, sessionEvent, toast]);
 
   async function refresh() { setSnapshot(await value(window.relay.snapshot())); }
   const action = (call: Promise<unknown>) => void call.then(refresh).catch(toast);
@@ -113,15 +88,14 @@ export function App() {
     });
   }
 
-  const current = tabs.find(tab => tab.id === active);
   const shells = snapshot?.shells ?? [];
   const profiles = snapshot?.profiles ?? [];
   const folders = snapshot?.folders ?? [];
   const displayName = (profile: Profile) => profile.name || profile.host;
 
-  function openShell(shell?: Shell) {
+  function openShell(shell?: Shell, target?: SplitTarget) {
     const selected = shell ?? shells.find(item => item.id === settings.defaultShell) ?? shells[0];
-    if (selected) open(selected.label, { kind: 'local', shellId: selected.id });
+    if (selected) open(selected.label, { kind: 'local', shellId: selected.id }, target);
     else if (snapshot) toast('No supported Windows shell is available.');
   }
   function chooseShells(x: number, y: number) {
@@ -131,54 +105,89 @@ export function App() {
     ] });
   }
 
+  function removeDrafts(ids: string[]) {
+    setDrafts(previous => Object.fromEntries(Object.entries(previous).filter(([id]) => !ids.includes(id))));
+  }
+
   function closeTab(id: string) {
-    const index = tabs.findIndex(tab => tab.id === id);
-    const tab = tabs[index];
-    if (!tab) return;
-    const run = () => {
-      pending.current.delete(id);
-      void value(window.relay.closeSession(id)).catch(toast);
-      setTabs(previous => previous.filter(item => item.id !== id));
-      setActive(previous => previous === id ? tabs[index + 1]?.id ?? tabs[index - 1]?.id ?? '' : previous);
-      setDimensions(previous => { const next = { ...previous }; delete next[id]; return next; });
-    };
-    if (live(tab.state) && settings.confirmClose) {
-      setConfirm({ title: 'Close this session?', text: 'Closing ' + tab.title + ' will end its terminal process.', label: 'Close session', run });
+    const selected = tabs.find(item => item.id === id);
+    if (!selected) return;
+    const entries = panes(selected.root);
+    const run = () => { removeDrafts(entries.map(pane => pane.id)); workspace.closeTab(id); };
+    if (entries.some(pane => live(workspace.runtime[pane.id]?.state)) && settings.confirmClose) {
+      setConfirm({ title: 'Close this session?', text: 'Closing ' + selected.title + ' will end its terminal sessions.', label: 'Close session', run });
     } else run();
   }
-
-  function reconnect(tab: Tab) {
-    if (tab.request.kind === 'quick') setEditor({ kind: 'quick', target: tab.request.target, reconnectId: tab.id });
-    else void value(window.relay.reconnect(tab.id)).catch(toast);
+  function closePane(owner: WorkspaceTab, pane: WorkspacePane) {
+    if (owner.root.kind === 'pane') { closeTab(owner.id); return; }
+    const run = () => { removeDrafts([pane.id]); workspace.closePane(owner, pane.id); };
+    if (settings.confirmClose && live(workspace.runtime[pane.id]?.state)) {
+      setConfirm({ title: 'Close this pane?', text: 'Closing ' + pane.title + ' will end its terminal process.', label: 'Close pane', run });
+    } else run();
   }
+  function reconnect(pane: WorkspacePane) {
+    if (pane.request.kind === 'empty') {
+      setEditor({ kind: 'quick', target: workspace.runtime[pane.id]?.quick, reconnectId: pane.id });
+    } else workspace.reconnect(pane);
+  }
+  const reconnectable = tabs.flatMap(item => panes(item.root)).filter(pane =>
+    pane.request.kind === 'saved' && profiles.some(profile => pane.request.kind === 'saved' && profile.id === pane.request.profileId)
+    && !live(workspace.runtime[pane.id]?.state));
 
-  function tabContext(tab: Tab, x: number, y: number) {
+  function split(axis: SplitAxis, owner = tab, pane = current) {
+    if (owner && pane) setPalette({ tabId: owner.id, paneId: pane.id, axis });
+  }
+  function maximize(owner: WorkspaceTab, pane: WorkspacePane) {
+    workspace.update(previous => ({ ...previous, tabs: previous.tabs.map(item => item.id === owner.id ? {
+      ...item, activePane: pane.id, maximized: item.maximized ? undefined : pane.id,
+    } : item) }));
+  }
+  function paneContext(owner: WorkspaceTab, pane: WorkspacePane, x: number, y: number) {
+    const active = live(workspace.runtime[pane.id]?.state);
+    setMenu({ x, y, items: [
+      { label: 'Split vertically', run: () => split('vertical', owner, pane), icon: <Split size={14} /> },
+      { label: 'Split horizontally', run: () => split('horizontal', owner, pane), icon: <Split size={14} /> },
+      { label: owner.maximized ? 'Restore pane' : 'Maximize pane', run: () => maximize(owner, pane), disabled: owner.root.kind === 'pane', icon: <Maximize2 size={14} /> },
+      { label: 'Disconnect pane', disabled: !active, run: () => void value(window.relay.disconnect(pane.id)).catch(toast), icon: <Unplug size={14} /> },
+      { label: 'Reconnect pane', disabled: active, run: () => reconnect(pane), icon: <RotateCw size={14} /> },
+      { label: 'Close pane', divider: true, run: () => closePane(owner, pane), icon: <X size={14} /> },
+    ] });
+  }
+  function tabContext(owner: WorkspaceTab, x: number, y: number) {
+    const pane = panes(owner.root).find(item => item.id === owner.activePane);
+    if (!pane) return;
     setMenu({ x, y, items: [
       { label: 'Rename tab', icon: <Pencil size={14} />, run: () => setTextEdit({
-        title: 'Rename tab', label: 'Tab name', initial: tab.title, save: async title => {
-          setTabs(previous => previous.map(item => item.id === tab.id ? { ...item, title } : item));
+        title: 'Rename tab', label: 'Tab name', initial: owner.title, save: async title => {
+          workspace.update(previous => ({ ...previous, tabs: previous.tabs.map(item => item.id === owner.id ? { ...item, title } : item) }));
         },
       }) },
       { label: 'Duplicate tab', icon: <Copy size={14} />, run: () => {
-        if (tab.request.kind === 'quick') setEditor({ kind: 'quick', target: tab.request.target });
-        else open(tab.title, tab.request);
+        if (pane.request.kind === 'empty') setEditor({ kind: 'quick', target: workspace.runtime[pane.id]?.quick });
+        else open(owner.title, pane.request);
       } },
-      { label: 'Disconnect', icon: <Unplug size={14} />, disabled: !live(tab.state), run: () => void value(window.relay.disconnect(tab.id)).catch(toast) },
-      { label: 'Reconnect', icon: <RotateCw size={14} />, disabled: live(tab.state), run: () => reconnect(tab) },
-      { label: 'Close tab', icon: <X size={14} />, divider: true, run: () => closeTab(tab.id) },
+      { label: 'Split vertically', icon: <Split size={14} />, run: () => split('vertical', owner, pane) },
+      { label: 'Split horizontally', icon: <Split size={14} />, run: () => split('horizontal', owner, pane) },
+      { label: 'Disconnect', icon: <Unplug size={14} />, disabled: !live(workspace.runtime[pane.id]?.state), run: () => void value(window.relay.disconnect(pane.id)).catch(toast) },
+      { label: 'Reconnect', icon: <RotateCw size={14} />, disabled: live(workspace.runtime[pane.id]?.state), run: () => reconnect(pane) },
+      { label: 'Close tab', icon: <X size={14} />, divider: true, run: () => closeTab(owner.id) },
     ] });
   }
 
   function reorder(source: string, destination: string) {
-    setTabs(previous => {
-      const from = previous.findIndex(tab => tab.id === source);
-      const to = previous.findIndex(tab => tab.id === destination);
-      const moved = previous[from];
-      if (!moved || to < 0 || from === to) return previous;
-      const next = previous.filter(tab => tab.id !== source);
+    workspace.update(previous => {
+      const moved = previous.tabs.find(item => item.id === source);
+      const to = previous.tabs.findIndex(item => item.id === destination);
+      if (!moved || to < 0 || source === destination) return previous;
+      const next = previous.tabs.filter(item => item.id !== source);
       next.splice(to, 0, moved);
-      return next;
+      return { ...previous, tabs: next };
     });
+  }
+  function resizePane(owner: string, id: string, ratio: number) {
+    workspace.update(previous => ({ ...previous, tabs: previous.tabs.map(item => item.id === owner ? {
+      ...item, root: changeNode(item.root, id, node => node.kind === 'split' ? { ...node, ratio } : node),
+    } : item) }));
   }
 
   function editFolder(folder?: Folder, parentId: string | null = null) {
@@ -210,32 +219,119 @@ export function App() {
     });
   }
 
+  function useSnippet(item: Snippet, execute: boolean, paneId = current?.id) {
+    if (!cleanClipboard(item.command).trim()) { toast('Enter a snippet command first.'); return; }
+    const terminal = paneId && workspace.handles.current.get(paneId);
+    if (!paneId || !terminal || workspace.runtime[paneId]?.state !== 'active') { toast('Select a connected terminal pane first.'); return; }
+    const run = () => requestAnimationFrame(() => {
+      if (workspace.handles.current.get(paneId) !== terminal) return;
+      if (terminal.snippet(item.command, execute)) removeDrafts([paneId]);
+      else setDrafts(previous => ({ ...previous, [paneId]: item }));
+    });
+    if (execute && settings.confirmMultiline && multipleLines(item.command)) {
+      setConfirm({ title: 'Execute multiline snippet?', text: 'Send all lines of ' + item.name + ' to this terminal?',
+        label: 'Execute snippet', run });
+    } else run();
+  }
+  const scopeProfile = current?.request.kind === 'saved' ? profiles.find(profile =>
+    current.request.kind === 'saved' && profile.id === current.request.profileId) : undefined;
+  const scopeFolders = new Set<string>();
+  let parent = scopeProfile?.folderId;
+  while (parent && !scopeFolders.has(parent)) {
+    scopeFolders.add(parent);
+    parent = folders.find(folder => folder.id === parent)?.parentId;
+  }
+  const snippets = snapshot?.snippets ?? [];
+  const eligible = snippets.filter(item => item.scope.kind === 'global'
+    || item.scope.kind === 'server' && item.scope.id === scopeProfile?.id
+    || item.scope.kind === 'folder' && scopeFolders.has(item.scope.id))
+    .sort((a, b) => Number(b.favorite) - Number(a.favorite));
+
   const statuses = new Map<string, State>();
   const ranking: Record<State, number> = { active: 5, reconnecting: 4, connecting: 3, failed: 2, closed: 1 };
-  for (const tab of tabs) {
-    if (tab.request.kind !== 'saved') continue;
-    const previous = statuses.get(tab.request.profileId);
-    if (!previous || ranking[tab.state] > ranking[previous]) statuses.set(tab.request.profileId, tab.state);
+  for (const owner of tabs) for (const pane of panes(owner.root)) {
+    if (pane.request.kind !== 'saved') continue;
+    const state = workspace.runtime[pane.id]?.state;
+    const previous = statuses.get(pane.request.profileId);
+    if (state && (!previous || ranking[state] > ranking[previous])) statuses.set(pane.request.profileId, state);
   }
+  function cycleTab(direction: number) {
+    if (!tabs.length) return;
+    const index = tabs.findIndex(item => item.id === activeTab);
+    const next = tabs[(index + direction + tabs.length) % tabs.length];
+    if (next) workspace.select(next.id);
+  }
+  function cyclePane(direction: number) {
+    if (!tab) return;
+    const entries = panes(tab.root);
+    const index = entries.findIndex(item => item.id === tab.activePane);
+    const next = entries[(index + direction + entries.length) % entries.length];
+    if (next) workspace.select(tab.id, next.id);
+  }
+  const shortcuts: Record<keyof Settings['shortcuts'], () => void> = {
+    palette: () => setPalette('commands'), newTab: () => openShell(), closeTab: () => closeTab(activeTab),
+    nextTab: () => cycleTab(1), previousTab: () => cycleTab(-1),
+    sidebar: () => void saveSettings({ ...settings, sidebarCollapsed: !settings.sidebarCollapsed }).catch(toast),
+    splitVertical: () => split('vertical'), splitHorizontal: () => split('horizontal'),
+    nextPane: () => cyclePane(1), previousPane: () => cyclePane(-1),
+    maximizePane: () => { if (tab && current && tab.root.kind === 'split') maximize(tab, current); },
+    closePane: () => { if (tab && current) closePane(tab, current); },
+    reconnect: () => { if (current && !live(activeState?.state)) reconnect(current); },
+    snippets: () => setShowSnippets(true), settings: () => setShowSettings(true),
+  };
+  hotkey.current = event => {
+    if (event.defaultPrevented || event.isComposing || event.repeat || document.querySelector('dialog[open]')) return;
+    const binding = shortcutFor(event);
+    const name = binding && (Object.keys(settings.shortcuts) as (keyof Settings['shortcuts'])[])
+      .find(key => settings.shortcuts[key] === binding);
+    if (!name) return;
+    event.preventDefault();
+    event.stopPropagation();
+    shortcuts[name]();
+  };
 
-  useEffect(() => {
-    const hotkeys = (event: KeyboardEvent) => {
-      if (!event.ctrlKey || event.altKey || event.metaKey || document.querySelector('dialog[open]')) return;
-      const key = event.key.toLowerCase();
-      if (key === 'k' && !event.shiftKey) { event.preventDefault(); setEditor({ kind: 'quick' }); }
-      if (key === 't' && event.shiftKey) { event.preventDefault(); openShell(); }
-      if (key === 'b' && event.shiftKey) { event.preventDefault(); void saveSettings({ ...settings, sidebarCollapsed: !settings.sidebarCollapsed }).catch(toast); }
-      if (key === 'w' && !event.shiftKey && active) { event.preventDefault(); closeTab(active); }
-      if (key === 'tab' && tabs.length) {
-        event.preventDefault();
-        const index = tabs.findIndex(tab => tab.id === active);
-        const next = tabs[(index + (event.shiftKey ? -1 : 1) + tabs.length) % tabs.length];
-        if (next) setActive(next.id);
-      }
-    };
-    document.addEventListener('keydown', hotkeys, true);
-    return () => document.removeEventListener('keydown', hotkeys, true);
-  });
+  function paletteItems(): PaletteItem[] {
+    const target = palette === 'commands' ? undefined : palette;
+    const sources: PaletteItem[] = [
+      ...profiles.map(profile => ({ id: 'connect:' + profile.id, label: profile.name,
+        detail: profile.username + '@' + profile.host, icon: <Server size={15} />,
+        run: () => open(profile.name, { kind: 'saved', profileId: profile.id }, target) })),
+      ...shells.map(shell => ({ id: 'shell:' + shell.id, label: shell.label, detail: 'Local terminal',
+        icon: <Terminal size={15} />, run: () => openShell(shell, target) })),
+    ];
+    if (target) return sources;
+    const commands: PaletteItem[] = [
+      { id: 'quick', label: 'Quick connect', icon: <Zap size={15} />, run: () => setEditor({ kind: 'quick' }) },
+      { id: 'newTab', label: 'New local tab', shortcut: settings.shortcuts.newTab, run: shortcuts.newTab },
+      { id: 'newProfile', label: 'New connection', run: () => setEditor({ kind: 'profile' }) },
+      { id: 'manage', label: 'Manage connections', run: () => {
+        if (settings.sidebarCollapsed) shortcuts.sidebar();
+        requestAnimationFrame(() => document.querySelector<HTMLInputElement>('.sidebar-search input')?.focus());
+      } },
+      { id: 'settings', label: 'Settings', shortcut: settings.shortcuts.settings, icon: <Settings2 size={15} />, run: shortcuts.settings },
+      { id: 'snippets', label: 'Manage snippets', shortcut: settings.shortcuts.snippets, run: shortcuts.snippets },
+    ];
+    if (tab) commands.push(
+      { id: 'splitV', label: 'Split vertically', shortcut: settings.shortcuts.splitVertical, run: shortcuts.splitVertical },
+      { id: 'splitH', label: 'Split horizontally', shortcut: settings.shortcuts.splitHorizontal, run: shortcuts.splitHorizontal },
+      { id: 'nextPane', label: 'Next pane', shortcut: settings.shortcuts.nextPane, run: shortcuts.nextPane },
+      { id: 'previousPane', label: 'Previous pane', shortcut: settings.shortcuts.previousPane, run: shortcuts.previousPane },
+      { id: 'closePane', label: 'Close pane', shortcut: settings.shortcuts.closePane, run: shortcuts.closePane },
+      { id: 'maximizePane', label: 'Maximize or restore pane', shortcut: settings.shortcuts.maximizePane, run: shortcuts.maximizePane },
+    );
+    if (current && !live(activeState?.state)) commands.push({ id: 'reconnect', label: 'Reconnect pane', shortcut: settings.shortcuts.reconnect, run: shortcuts.reconnect });
+    if (reconnectable.length) commands.push({ id: 'reconnectAll', label: 'Reconnect all saved sessions',
+      icon: <RotateCw size={15} />, run: () => reconnectable.forEach(workspace.reconnect) });
+    return [...commands, ...sources, ...tabs.map(item => ({ id: 'tab:' + item.id, label: 'Switch to ' + item.title,
+      detail: 'Terminal tab', run: () => workspace.select(item.id) })),
+    ...eligible.flatMap(item => {
+      const detail = snippetScope(item, profiles, folders) + (item.description ? ' · ' + item.description : '');
+      return activeState?.state === 'active' ? [
+        { id: 'insert:' + item.id, label: 'Insert ' + item.name, detail, run: () => useSnippet(item, false) },
+        { id: 'execute:' + item.id, label: 'Execute ' + item.name, detail, run: () => useSnippet(item, true) },
+      ] : [];
+    })];
+  }
 
   function decide(request: TrustRequest, approved: boolean) {
     setApprovals(previous => previous.filter(item => item.id !== request.id));
@@ -243,25 +339,26 @@ export function App() {
   }
 
   const approval = approvals[0];
-  const toggleSidebar = () => void saveSettings({ ...settings, sidebarCollapsed: !settings.sidebarCollapsed }).catch(toast);
-  const terminalMessage = current?.message;
+  const toggleSidebar = shortcuts.sidebar;
+  const terminalMessage = activeState?.message;
   const securityWarning = /SSH HOST KEY/i.test(terminalMessage ?? '');
-  const kindLabel = current?.request.kind === 'local' ? 'Local' : 'SSH';
-  const stateLabel = current ? {
-    active: current.request.kind === 'local' ? 'Running' : 'Connected', connecting: 'Connecting',
+  const kindLabel = current?.request.kind === 'local' ? 'Local' : current?.request.kind === 'saved' || activeState?.quick ? 'SSH' : '';
+  const stateLabel = activeState ? {
+    active: current?.request.kind === 'local' ? 'Running' : 'Connected', connecting: 'Connecting',
     reconnecting: 'Reconnecting', closed: 'Disconnected', failed: 'Failed',
-  }[current.state] : '';
+  }[activeState.state] : 'Disconnected';
 
   return <div className="app">
     <header className="titlebar">
       <span className="brand"><span className="brand-mark"><Terminal size={15} strokeWidth={2.2} /></span>Relay</span>
+      <IconButton className="title-action" label="Command palette" onClick={() => setPalette('commands')}><Command size={15} /></IconButton>
     </header>
     <div className="work-area">
       {!settings.sidebarCollapsed && <Sidebar profiles={profiles} folders={folders} statuses={statuses} width={settings.sidebarWidth}
         onResize={(width, done) => {
           const next = { ...settings, sidebarWidth: width };
           if (done) void saveSettings(next).catch(toast); else setSettings(next);
-        }} collapse={toggleSidebar} settings={() => setShowSettings(true)} quick={() => setEditor({ kind: 'quick' })}
+        }} collapse={toggleSidebar} settings={() => setShowSettings(true)} quick={() => setEditor({ kind: 'quick' })} snippets={() => setShowSnippets(true)}
         newConnection={folderId => setEditor({ kind: 'profile', folderId })} editConnection={profile => setEditor({ kind: 'profile', profile })}
         openConnection={profile => open(displayName(profile), { kind: 'saved', profileId: profile.id })}
         duplicateConnection={profile => action(value(window.relay.duplicateProfile(profile.id)))}
@@ -285,22 +382,36 @@ export function App() {
             <IconButton label="Quick connect" onClick={() => setEditor({ kind: 'quick' })}><Zap size={15} /></IconButton>
             <IconButton label="Settings" onClick={() => setShowSettings(true)}><Settings2 size={15} /></IconButton>
           </div>}
-          <TabBar tabs={tabs} active={active} select={id => { setActive(id); handles.current.get(id)?.focus(); }}
-            close={closeTab} context={tabContext} reorder={reorder} local={() => openShell()} shells={chooseShells} />
+          <TabBar tabs={tabs} states={workspace.runtime} active={activeTab} select={id => {
+            workspace.select(id);
+            if (id === activeTab && current) workspace.handles.current.get(current.id)?.focus();
+          }} close={closeTab} context={tabContext} reorder={reorder} local={() => openShell()} shells={chooseShells} />
         </div>
         <div className="terminal-area">
-          {tabs.map(tab => <TerminalView key={tab.id} id={tab.id} visible={tab.id === active} state={tab.state}
-            register={register} onSize={setSize} settings={settings} menu={setMenu} error={toast} />)}
+          <PaneBoard tabs={tabs} active={activeTab} runtime={workspace.runtime} settings={settings} select={workspace.select}
+            resize={resizePane} close={closePane} maximize={maximize} reconnect={reconnect} context={paneContext}
+            register={workspace.register} onSize={workspace.setSize} menu={setMenu} error={toast} overlay={pane => {
+              const draft = drafts[pane.id];
+              if (!draft) return null;
+              return <div className="snippet-draft">
+                <div><strong>{draft.name}</strong><IconButton label="Dismiss snippet draft" onClick={() => removeDrafts([pane.id])}><X size={15} /></IconButton></div>
+                <textarea aria-label="Snippet draft" spellCheck={false} rows={4} value={draft.command}
+                  onChange={event => setDrafts(previous => ({ ...previous, [pane.id]: { ...draft, command: event.target.value } }))} />
+                <small>Safe multiline insertion requires shell bracketed paste. The draft stays in this pane until dismissed.</small>
+                <div><button className="button" type="button" onClick={() => useSnippet(draft, false, pane.id)}>Insert</button>
+                  <button className="button primary-button" type="button" onClick={() => useSnippet(draft, true, pane.id)}>Execute</button></div>
+              </div>;
+            }} />
           {!current && <div className="empty-workspace">
             <Terminal size={25} /><p>{snapshot ? 'No open terminal sessions' : 'Loading Relay…'}</p>
             {snapshot && <div><button className="button" type="button" onClick={() => openShell()}><Plus size={15} /> Local terminal</button>
               <button className="button" type="button" onClick={() => setEditor({ kind: 'quick' })}><Zap size={15} /> Quick connect</button></div>}
           </div>}
-          {current && terminalMessage && <div className={'session-banner ' + (current.state === 'failed' ? 'session-error' : '') + (securityWarning ? ' security-warning' : '')}
-            role={current.state === 'failed' ? 'alert' : 'status'}>
-            {current.state === 'failed' ? <AlertTriangle size={17} /> : <CircleHelp size={16} />}
+          {current && terminalMessage && <div className={'session-banner ' + (activeState?.state === 'failed' ? 'session-error' : '') + (securityWarning ? ' security-warning' : '')}
+            role={activeState?.state === 'failed' ? 'alert' : 'status'}>
+            {activeState?.state === 'failed' ? <AlertTriangle size={17} /> : <CircleHelp size={16} />}
             <span>{terminalMessage}</span>
-            {(current.state === 'failed' || current.state === 'closed') &&
+            {(activeState?.state === 'failed' || activeState?.state === 'closed') &&
               <button type="button" className="button" onClick={() => reconnect(current)}><RotateCw size={14} /> Reconnect</button>}
             {securityWarning && <button type="button" className="button" onClick={() => setShowSettings(true)}>Settings <ArrowUpRight size={14} /></button>}
           </div>}
@@ -309,28 +420,42 @@ export function App() {
         </div>
         <footer className="status-bar">
           {current ? <>
-            <span className={'status-dot ' + current.state} /><span>{stateLabel}</span><span className="status-divider" />
-            {current.request.kind === 'local' ? <Terminal size={13} /> : <Server size={13} />}<span>{kindLabel}</span>
+            <span className={'status-dot ' + (activeState?.state ?? 'closed')} /><span>{stateLabel}</span><span className="status-divider" />
+            {kindLabel && <>{kindLabel === 'Local' ? <Terminal size={13} /> : <Server size={13} />}<span>{kindLabel}</span></>}
+            {tab?.root.kind === 'split' && <><span className="status-divider" /><span className="status-pane-name">{current.title}</span></>}
             <span className="status-spacer" /><span>UTF-8</span><span className="status-divider" />
-            <span className="terminal-size">{dimensions[current.id]}</span><span className="status-divider" />
-            <IconButton label="Find in terminal" onClick={() => handles.current.get(current.id)?.search()}><Search size={14} /></IconButton>
-            {live(current.state) ? <IconButton label="Disconnect session" onClick={() => void value(window.relay.disconnect(current.id)).catch(toast)}><Unplug size={14} /></IconButton>
+            <span className="terminal-size">{workspace.sizes[current.id]}</span><span className="status-divider" />
+            <IconButton label="Split vertically" onClick={() => split('vertical')}><Split size={14} /></IconButton>
+            <IconButton label="Find in terminal" disabled={!activeState} onClick={() => workspace.handles.current.get(current.id)?.search()}><Search size={14} /></IconButton>
+            {live(activeState?.state) ? <IconButton label="Disconnect session" onClick={() => void value(window.relay.disconnect(current.id)).catch(toast)}><Unplug size={14} /></IconButton>
               : <IconButton label="Reconnect session" onClick={() => reconnect(current)}><RotateCw size={14} /></IconButton>}
           </> : <span>Ready</span>}
         </footer>
       </main>
     </div>
     {menu && <Menu menu={menu} onClose={clearMenu} />}
+    {palette && <Palette title={palette === 'commands' ? 'Command palette' : palette.axis === 'vertical' ? 'Split vertically' : 'Split horizontally'}
+      close={() => setPalette(undefined)} items={paletteItems()} />}
     {editor && <ConnectionForm editor={editor} folders={folders} onClose={dismissEditor}
       save={async profile => { await value(window.relay.saveProfile(profile)); await refresh(); dismissEditor(); }}
       connect={(target, secret, id) => {
-        const reconnectTarget = id ? { ...target, initialDirectory: '', initialCommand: '' } : target;
-        open(target.name || target.host || 'SSH', { kind: 'quick', target: reconnectTarget, secret }, id);
+        open(target.name || target.host || 'SSH', { kind: 'quick', target, secret }, undefined, id);
         dismissEditor();
       }} test={test} testState={testState} />}
+    {showSnippets && <SnippetManager snippets={snippets} profiles={profiles} folders={folders} refresh={refresh}
+      close={() => setShowSnippets(false)} active={activeState?.state === 'active'}
+      insert={item => useSnippet(item, false)} execute={item => useSnippet(item, true)} />}
     {showSettings && <SettingsForm settings={settings} shells={shells} hostKeys={snapshot?.hostKeys ?? []}
+      terminalProfiles={snapshot?.terminalProfiles ?? []} refresh={refresh} backup={setBackup}
       onClose={() => setShowSettings(false)} save={async next => { await saveSettings(next); setShowSettings(false); }}
       forget={async key => { await value(window.relay.forgetHost(key.host, key.port)); await refresh(); }} />}
+    {backup && <BackupDialog mode={backup} close={() => setBackup(undefined)} applied={(data, preview) => {
+      setSnapshot(data);
+      setSettings(data.settings);
+      if (preview.sections.connections || preview.sections.workspace) { restore(data.workspace); setDrafts({}); }
+      setBackup(undefined);
+      setShowSettings(false);
+    }} />}
     {textEdit && <TextEditor edit={textEdit} folders={folders} onClose={() => setTextEdit(undefined)} />}
     {confirm && <Confirm title={confirm.title} text={confirm.text} label={confirm.label} danger onConfirm={() => {
       setConfirm(undefined); confirm.run();

@@ -1,4 +1,4 @@
-import { readFile } from 'node:fs/promises';
+import { open } from 'node:fs/promises';
 import { join } from 'node:path';
 import { spawn, type IPty } from 'node-pty';
 import type { SessionEvent, SessionStart, State, Target } from '../shared/contracts';
@@ -6,6 +6,7 @@ import type { RelayDatabase } from './database';
 import { asError, RelayError } from './errors';
 import { home, type DetectedShell } from './platform';
 import { sshFile, type SshManager } from './ssh';
+import type { PtyGuard } from './pty-guard';
 
 interface Session {
   id: string;
@@ -18,6 +19,20 @@ interface Session {
   lifecycle?: AbortController;
   retry?: ReturnType<typeof setTimeout>;
   terminal?: IPty;
+  acknowledge?: (delivery: number) => void;
+}
+
+const outputWindow = 256 * 1024;
+const outputLimit = 1024 * 1024;
+
+async function readSshLog(path: string) {
+  const file = await open(path, 'r');
+  try {
+    const size = (await file.stat()).size;
+    const bytes = Buffer.alloc(Math.min(size, 32768));
+    const { bytesRead } = await file.read(bytes, 0, bytes.length, size - bytes.length);
+    return bytes.toString('utf8', 0, bytesRead);
+  } finally { await file.close(); }
 }
 
 function sanitizeEnvironment(): Record<string, string> {
@@ -59,8 +74,9 @@ function sshExit(log: string, exitCode: number, authenticated: boolean) {
 
 export class Sessions {
   private sessions = new Map<string, Session>();
+  private nextDelivery = 0;
 
-  constructor(private readonly db: RelayDatabase, private readonly ssh: SshManager,
+  constructor(private readonly db: RelayDatabase, private readonly ssh: SshManager, private readonly guard: PtyGuard,
     private readonly shell: (id: string) => DetectedShell | undefined, private readonly emit: (event: SessionEvent) => void) {}
 
   hasLive() {
@@ -82,7 +98,7 @@ export class Sessions {
     }
     const session: Session = { id, request, cols, rows, test, credentialProfileId, state: 'connecting' };
     this.sessions.set(id, session);
-    void this.launch(session);
+    void this.launch(session, 0, !input.restoring);
   }
 
   private async launch(session: Session, attempt = 0, initial = true) {
@@ -91,31 +107,58 @@ export class Sessions {
     const { signal } = lifecycle;
     this.state(session, attempt ? 'reconnecting' : 'connecting', attempt ? 'Reconnect attempt ' + attempt : undefined);
     let secure: Awaited<ReturnType<SshManager['prepare']>> | undefined;
-    let monitor: ReturnType<typeof setInterval> | undefined;
     let timeout: ReturnType<typeof setTimeout> | undefined;
     let outputTimer: ReturnType<typeof setTimeout> | undefined;
     let output = '';
+    let outputInFlight = 0;
+    let paused = false;
+    const deliveries = new Map<number, number>();
     let authenticated = false;
     let connectedAt = 0;
     let lastLog = '';
-    let logReading = false;
     let timedOut = false;
+    let managedPid: number | undefined;
     const flush = () => {
       clearTimeout(outputTimer);
       outputTimer = undefined;
-      if (output && !signal.aborted && !session.test) this.emit({ id: session.id, type: 'data', data: output });
-      output = '';
+      if (signal.aborted) { output = ''; return; }
+      while (output && outputInFlight < outputWindow && !session.test) {
+        let end = Math.min(output.length, outputWindow - outputInFlight, 65536);
+        const last = output.charCodeAt(end - 1);
+        if (end < output.length && last >= 0xd800 && last <= 0xdbff) end--;
+        if (end === 0) break;
+        const data = output.slice(0, end);
+        output = output.slice(end);
+        const delivery = ++this.nextDelivery;
+        deliveries.set(delivery, data.length);
+        outputInFlight += data.length;
+        this.emit({ id: session.id, type: 'data', data, delivery });
+      }
+      if (outputInFlight >= outputWindow - 1 && session.terminal && !paused) {
+        paused = true;
+        session.terminal.pause();
+      }
+    };
+    session.acknowledge = delivery => {
+      const length = deliveries.get(delivery);
+      if (length === undefined || signal.aborted) return;
+      deliveries.delete(delivery);
+      outputInFlight -= length;
+      flush();
+      if (paused && outputInFlight < outputWindow / 2 && session.terminal) {
+        paused = false;
+        session.terminal.resume();
+      }
     };
     const cleanup = () => {
-      clearInterval(monitor);
       clearTimeout(timeout);
+      if (managedPid !== undefined) { this.guard.release(managedPid); managedPid = undefined; }
       secure?.cleanup();
     };
     const connectionEstablished = () => {
       if (authenticated || signal.aborted) return;
       authenticated = true;
       connectedAt = Date.now();
-      clearInterval(monitor);
       clearTimeout(timeout);
       secure?.authenticated();
       if (session.test) {
@@ -125,11 +168,6 @@ export class Sessions {
       } else {
         this.state(session, 'active');
       }
-    };
-    const updateLog = async () => {
-      if (!secure) return;
-      try { lastLog = (await readFile(secure.log, 'utf8')).slice(-32768); } catch { return; }
-      if (/^Authenticated to .+ using "[a-z][a-z-]+".?\r?$/m.test(lastLog)) connectionEstablished();
     };
     try {
       const settings = this.db.readSettings();
@@ -172,6 +210,7 @@ export class Sessions {
         } : {}) }, useConpty: true, useConptyDll: true,
       });
       session.terminal = terminal;
+      managedPid = terminal.pid;
       signal.addEventListener('abort', () => {
         flush();
         cleanup();
@@ -179,17 +218,21 @@ export class Sessions {
       }, { once: true });
       terminal.onData(data => {
         if (signal.aborted || session.test) return;
+        if (output.length + data.length > outputLimit) {
+          this.stop(session);
+          this.state(session, 'failed', 'Terminal output exceeded its buffer because the pane could not keep up.');
+          return;
+        }
         output += data;
         if (output.length >= 65536) flush();
-        else outputTimer ??= setTimeout(flush, 8);
+        else if (outputInFlight < outputWindow) outputTimer ??= setTimeout(flush, 8);
       });
       terminal.onExit(async ({ exitCode }) => {
         if (signal.aborted) return;
         session.terminal = undefined;
-        clearInterval(monitor);
         clearTimeout(timeout);
         flush();
-        await updateLog();
+        if (secure) lastLog = await readSshLog(secure.log).catch(() => '');
         cleanup();
         if (signal.aborted) return;
         if (exitCode === 0 && (authenticated || !secure)) {
@@ -207,19 +250,23 @@ export class Sessions {
           if (session.test) this.sessions.delete(session.id);
         }
       });
+      await this.guard.attach(terminal.pid);
+      if (signal.aborted || session.terminal !== terminal) return;
       if (secure) {
         void secure.ready.then(connectionEstablished);
-        monitor = setInterval(() => {
-          if (logReading) return;
-          logReading = true;
-          void updateLog().finally(() => { logReading = false; });
-        }, 120);
         timeout = setTimeout(() => {
           timedOut = true;
           try { terminal.kill(); } catch { /* The exit event may already be queued. */ }
         }, (secure.timeout + 10) * 1000);
       } else this.state(session, 'active');
     } catch (error) {
+      if (!signal.aborted && session.terminal) {
+        this.stop(session);
+        const failure = asError(error);
+        this.state(session, 'failed', failure.message);
+        if (session.test) this.sessions.delete(session.id);
+        return;
+      }
       cleanup();
       if (signal.aborted) return;
       const failure = asError(error);
@@ -255,11 +302,16 @@ export class Sessions {
     session.retry = undefined;
     session.lifecycle?.abort();
     session.terminal = undefined;
+    session.acknowledge = undefined;
   }
 
   input(id: string, data: string) {
     const session = this.sessions.get(id);
     if (session?.state === 'active') session.terminal?.write(data);
+  }
+
+  acknowledge(id: string, delivery: number) {
+    this.sessions.get(id)?.acknowledge?.(delivery);
   }
 
   resize(id: string, cols: number, rows: number) {

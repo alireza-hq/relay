@@ -1,19 +1,13 @@
 import { useState } from 'react';
 import { ChevronDown, Plus, Server, Terminal, X } from 'lucide-react';
-import type { SessionRequest, State } from '../shared/contracts';
+import type { WorkspaceTab } from '../shared/contracts';
+import { panes } from '../shared/layout';
+import type { PaneRuntime } from './useWorkspace';
 import { IconButton } from './ui';
 
-export interface Tab {
-  id: string;
-  title: string;
-  request: SessionRequest;
-  state: State;
-  message?: string;
-}
-
-export function TabBar({ tabs, active, select, close, context, reorder, local, shells }: {
-  tabs: Tab[]; active: string; select: (id: string) => void; close: (id: string) => void;
-  context: (tab: Tab, x: number, y: number) => void; reorder: (source: string, destination: string) => void;
+export function TabBar({ tabs, states, active, select, close, context, reorder, local, shells }: {
+  tabs: WorkspaceTab[]; states: Record<string, PaneRuntime>; active: string; select: (id: string) => void; close: (id: string) => void;
+  context: (tab: WorkspaceTab, x: number, y: number) => void; reorder: (source: string, destination: string) => void;
   local: () => void; shells: (x: number, y: number) => void;
 }) {
   const [dragged, setDragged] = useState('');
@@ -21,7 +15,8 @@ export function TabBar({ tabs, active, select, close, context, reorder, local, s
     <div className="tabs" role="tablist" aria-label="Terminal sessions">
       {tabs.map((tab, index) => {
         const selected = tab.id === active;
-        const Icon = tab.request.kind === 'local' ? Terminal : Server;
+        const pane = panes(tab.root).find(item => item.id === tab.activePane);
+        const Icon = pane?.request.kind === 'saved' || states[tab.activePane]?.quick ? Server : Terminal;
         return <div key={tab.id} className={'tab-item ' + (selected ? 'tab-active' : '')}
           draggable onDragStart={event => {
             event.dataTransfer.setData('application/x-relay-tab', tab.id);
@@ -51,7 +46,7 @@ export function TabBar({ tabs, active, select, close, context, reorder, local, s
                 context(tab, rect.left, rect.bottom);
               }
             }}>
-            <Icon size={15} /><span title={tab.title}>{tab.title}</span><span className={'status-dot ' + tab.state} />
+            <Icon size={15} /><span title={tab.title}>{tab.title}</span><span className={'status-dot ' + (states[tab.activePane]?.state ?? 'closed')} />
           </button>
           <IconButton label={'Close ' + tab.title} onClick={() => close(tab.id)}><X size={14} /></IconButton>
         </div>;

@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { execFileSync } from 'node:child_process';
-import { mkdir, mkdtemp, writeFile } from 'node:fs/promises';
+import { mkdir, mkdtemp, readFile, writeFile } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { spawn as spawnPty } from 'node-pty';
@@ -11,8 +11,15 @@ const { Server, utils } = ssh2;
 const username = 'relay-test';
 const password = 'relay-local-ñ-pass!';
 const passphrase = 'relay-key-test-secret';
-const hostKeys = [utils.generateKeyPairSync('ed25519'), utils.generateKeyPairSync('ed25519')];
-const userKey = utils.generateKeyPairSync('ed25519', { passphrase, cipher: 'aes256-ctr' });
+function fixtureKey(options) {
+  for (let attempt = 0; attempt < 5; attempt++) {
+    const key = utils.generateKeyPairSync('ed25519', options);
+    if (!(utils.parseKey(key.private, options?.passphrase) instanceof Error)) return key;
+  }
+  throw new Error('The SSH fixture could not generate a readable OpenSSH key.');
+}
+const hostKeys = [fixtureKey(), fixtureKey()];
+const userKey = fixtureKey({ passphrase, cipher: 'aes256-ctr' });
 const allowedKey = utils.parseKey(userKey.public);
 const system = join(process.env.SystemRoot, 'System32');
 const root = resolve('.relay-test');
@@ -126,12 +133,12 @@ async function until(callback, description, timeout = 15000) {
   throw new Error(description);
 }
 
-const screen = page => page.locator('.terminal-view:not(.terminal-hidden) .xterm-rows');
+const screen = page => page.locator('.pane-tab:not(.pane-inactive) [data-pane-active="true"] .xterm-rows');
 async function terminalText(page, text, timeout) {
   await until(async () => (await screen(page).textContent().catch(() => ''))?.includes(text), 'Terminal did not render ' + text, timeout);
 }
 async function terminalCommand(page, text) {
-  await page.locator('.terminal-view:not(.terminal-hidden) .xterm-helper-textarea').focus();
+  await page.locator('.pane-tab:not(.pane-inactive) [data-pane-active="true"] .xterm-helper-textarea').focus();
   await page.keyboard.insertText(text);
   await page.keyboard.press('Enter');
 }
@@ -162,7 +169,185 @@ async function launch() {
   const page = await app.firstWindow();
   page.setDefaultTimeout(15000);
   await page.getByRole('heading', { name: 'Connections' }).waitFor();
+  assert.equal(await page.evaluate(() => location.origin), 'relay://app');
   return { app, page };
+}
+
+async function selectedPane(page) {
+  return page.locator('.pane-tab:not(.pane-inactive) [data-pane-active="true"]').getAttribute('data-pane-id');
+}
+
+async function paletteItem(page, name) {
+  await page.keyboard.press('Control+k');
+  await page.getByRole('option', { name, exact: true }).click();
+}
+
+async function createSnippet(page, name, command, scope) {
+  await page.getByRole('button', { name: 'New snippet', exact: true }).click();
+  const form = page.getByRole('dialog', { name: 'New snippet', exact: true });
+  await form.getByLabel('Name', { exact: true }).fill(name);
+  if (scope) await form.getByLabel('Scope', { exact: true }).selectOption({ label: scope });
+  await form.getByLabel('Commands', { exact: true }).fill(command);
+  await form.getByRole('button', { name: 'Save snippet', exact: true }).click();
+  await form.waitFor({ state: 'hidden' });
+}
+
+async function verifyProductivity(page, app, remote) {
+  const originalTab = page.getByRole('tab', { name: 'Remote key', exact: true });
+  await originalTab.click();
+  const source = await selectedPane(page);
+  await page.keyboard.press('Control+Shift+d');
+  const vertical = page.getByRole('dialog', { name: 'Split vertically' });
+  await vertical.getByRole('option', { name: /^PowerShell 7/ }).click();
+  await state(page, 'Running');
+  const local = await selectedPane(page);
+  assert.notEqual(local, source);
+  await terminalCommand(page, "$RelayPaneProof = ('SPLIT-'+'LOCAL-MARKER'); Write-Output $RelayPaneProof");
+  await terminalText(page, 'SPLIT-LOCAL-MARKER');
+
+  await page.getByRole('button', { name: 'Snippets', exact: true }).click();
+  const manager = page.getByRole('dialog', { name: 'Command snippets' });
+  await createSnippet(page, 'Insert proof', "Write-Output ('RELAY_SNIPPET_' + 'INSERT')");
+  await createSnippet(page, 'Multiline proof', "Write-Output ('RELAY_SNIPPET_' + 'LINE1')\nWrite-Output ('RELAY_SNIPPET_' + 'LINE2')");
+  await createSnippet(page, 'Server script', 'echo isolated', 'Password host');
+  await createSnippet(page, 'Folder script', 'echo folder', 'Testing / SSH targets');
+  await manager.getByRole('button', { name: 'Favorite Insert proof' }).click();
+  await manager.getByRole('button', { name: 'Show favorite snippets' }).click();
+  await manager.getByText('Insert proof', { exact: true }).waitFor();
+  assert.equal(await manager.getByText('Multiline proof', { exact: true }).count(), 0);
+  await manager.getByRole('button', { name: 'Show favorite snippets' }).click();
+  await manager.getByRole('button', { name: 'Duplicate Insert proof' }).click();
+  await manager.getByRole('button', { name: 'Edit Insert proof (copy)', exact: true }).click();
+  const edit = page.getByRole('dialog', { name: 'Edit snippet', exact: true });
+  await edit.getByLabel('Description').fill('Edited in the manager');
+  await edit.getByRole('button', { name: 'Save snippet' }).click();
+  await manager.getByText('Edited in the manager').waitFor();
+  await manager.getByRole('button', { name: 'Delete Insert proof (copy)', exact: true }).click();
+  await page.getByRole('alertdialog', { name: 'Delete snippet?' }).getByRole('button', { name: 'Delete snippet' }).click();
+  await manager.getByRole('button', { name: 'Close dialog', exact: true }).click();
+
+  await paletteItem(page, /^Insert Insert proof/);
+  await terminalText(page, 'RELAY_SNIPPET_');
+  assert.ok(!(await screen(page).textContent()).includes('RELAY_SNIPPET_INSERT'));
+  await until(() => page.evaluate(() => document.activeElement?.classList.contains('xterm-helper-textarea')), 'Inserting a snippet did not return focus to the terminal.');
+  await page.keyboard.press('Enter');
+  await terminalText(page, 'RELAY_SNIPPET_INSERT').catch(async reason => {
+    console.error('Snippet terminal contents', await screen(page).textContent());
+    throw reason;
+  });
+  await paletteItem(page, /^Execute Multiline proof/);
+  const confirmation = page.getByRole('alertdialog', { name: 'Execute multiline snippet?' });
+  assert.ok(!(await screen(page).textContent()).includes('RELAY_SNIPPET_LINE2'));
+  await confirmation.getByRole('button', { name: 'Execute snippet' }).click();
+  await terminalText(page, 'RELAY_SNIPPET_LINE2');
+
+  await page.keyboard.press('Control+Shift+h');
+  const horizontal = page.getByRole('dialog', { name: 'Split horizontally' });
+  await horizontal.getByRole('option', { name: /^Password host/ }).click();
+  await state(page, 'Connected');
+  const remotePane = await selectedPane(page);
+  await page.keyboard.press('Control+k');
+  const palette = page.getByRole('dialog', { name: 'Command palette' });
+  await palette.getByRole('option', { name: /^Insert Server script/ }).waitFor();
+  await palette.getByRole('option', { name: /^Insert Folder script/ }).waitFor();
+  await page.keyboard.press('Escape');
+  assert.equal(await page.locator('.pane-tab:not(.pane-inactive) .terminal-pane:not(.pane-inactive)').count(), 3);
+  const divider = page.getByRole('separator', { name: 'Resize split' }).filter({ visible: true }).first();
+  const initialRatio = await divider.getAttribute('aria-valuenow');
+  const bar = await divider.boundingBox();
+  const verticalDivider = await divider.getAttribute('aria-orientation') === 'vertical';
+  const x = bar.x + bar.width / 2;
+  const y = bar.y + bar.height * (verticalDivider ? 0.25 : 0.5);
+  await page.mouse.move(x, y);
+  await page.mouse.down();
+  await page.mouse.move(x + (verticalDivider ? 82 : 0), y + (verticalDivider ? 0 : 70), { steps: 8 });
+  await page.mouse.up();
+  await until(async () => await divider.getAttribute('aria-valuenow') !== initialRatio, 'Divider did not resize the panes.');
+  await page.keyboard.press('Control+Shift+m');
+  const visiblePanes = page.locator('.pane-tab:not(.pane-inactive) .terminal-pane:not(.pane-inactive)');
+  await until(async () => await visiblePanes.count() === 1, 'Maximizing did not hide the other panes.');
+  await page.keyboard.press('Control+Shift+m');
+  await until(async () => await visiblePanes.count() === 3, 'Restoring did not reveal the other panes.');
+  await page.keyboard.press('Control+Shift+ArrowLeft');
+  assert.equal(await selectedPane(page), local);
+  await terminalCommand(page, 'Write-Output $RelayPaneProof');
+  await terminalText(page, 'SPLIT-LOCAL-MARKER');
+  await page.keyboard.press('Control+Shift+ArrowRight');
+  assert.equal(await selectedPane(page), remotePane);
+  await page.keyboard.press('Control+Shift+d');
+  await page.getByRole('dialog', { name: 'Split vertically' }).getByRole('option', { name: /^Command Prompt/ }).click();
+  await state(page, 'Running');
+  assert.equal(await page.locator('.pane-tab:not(.pane-inactive) .terminal-pane:not(.pane-inactive)').count(), 4);
+  await page.keyboard.press('Control+Shift+q');
+  await page.getByRole('alertdialog', { name: 'Close this pane?' }).getByRole('button', { name: 'Close pane', exact: true }).click();
+  assert.equal(await page.locator('.pane-tab:not(.pane-inactive) .terminal-pane:not(.pane-inactive)').count(), 3);
+  await page.getByRole('region', { name: 'Password host pane', exact: true }).locator('.pane-toolbar').click();
+  assert.equal(await selectedPane(page), remotePane);
+  await page.screenshot({ path: join(directory, 'split-workspace.png') });
+
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  const settings = page.getByRole('dialog', { name: 'Settings', exact: true });
+  await settings.getByRole('button', { name: 'Shortcuts', exact: true }).click();
+  const binding = settings.getByRole('button', { name: 'Set shortcut for Next pane', exact: true });
+  await binding.click();
+  await page.keyboard.press('Control+Shift+ArrowLeft');
+  await settings.getByText(/Conflicting shortcuts/).waitFor();
+  assert.equal(await settings.getByRole('button', { name: 'Save settings' }).isDisabled(), true);
+  await binding.click();
+  await page.keyboard.press('Control+Shift+F8');
+  await settings.getByRole('button', { name: 'Save settings' }).click();
+  await settings.waitFor({ state: 'hidden' });
+  await page.keyboard.press('Control+Shift+F8');
+  await until(async () => await selectedPane(page) === source, 'The saved custom shortcut did not select the next pane.');
+  await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(1130, 720));
+  const expectedLayout = await page.evaluate(async () => (await window.relay.snapshot()).value.workspace);
+  assert.equal(expectedLayout.activeTab.length > 0, true);
+
+  const archive = join(directory, 'verified.relaybackup');
+  const tampered = join(directory, 'tampered.relaybackup');
+  const backupPass = 'controlled backup passphrase';
+  await app.evaluate(({ dialog }, path) => { dialog.showSaveDialog = async () => ({ canceled: false, filePath: path }); }, archive);
+  await page.getByRole('button', { name: 'Settings', exact: true }).click();
+  await settings.getByRole('button', { name: 'Backups', exact: true }).click();
+  await settings.getByRole('button', { name: 'Export encrypted backup' }).click();
+  const exporter = page.getByRole('dialog', { name: 'Export encrypted backup' });
+  await exporter.getByLabel('Saved credentials').check();
+  await exporter.getByLabel('Backup password', { exact: true }).fill(backupPass);
+  await exporter.getByLabel('Repeat password').fill(backupPass);
+  await exporter.getByRole('button', { name: 'Save backup' }).click();
+  await exporter.waitFor({ state: 'hidden' });
+  const bytes = await readFile(archive);
+  assert.equal(bytes.includes(Buffer.from(password)), false);
+  assert.equal(bytes.includes(Buffer.from('Multiline proof')), false);
+  bytes[bytes.length - 1] ^= 0x80;
+  await writeFile(tampered, bytes);
+  await settings.getByRole('button', { name: 'Import encrypted backup' }).click();
+  const importer = page.getByRole('dialog', { name: 'Import encrypted backup' });
+  async function pick(path, suppliedPassword) {
+    await app.evaluate(({ dialog }, file) => { dialog.showOpenDialog = async () => ({ canceled: false, filePaths: [file] }); }, path);
+    await importer.getByLabel('Backup password', { exact: true }).fill(suppliedPassword);
+    await importer.getByRole('button', { name: 'Choose backup' }).click();
+  }
+  await pick(archive, 'incorrect backup password');
+  await importer.getByText(/password is incorrect or the backup is damaged/i).waitFor();
+  await pick(tampered, backupPass);
+  await importer.getByText(/password is incorrect or the backup is damaged/i).waitFor();
+  await pick(archive, backupPass);
+  await importer.getByText(/duplicates/).first().waitFor();
+  const before = remote.metrics.channels;
+  const executions = remote.metrics.executions;
+  await importer.getByRole('button', { name: 'Replace', exact: true }).click();
+  await page.getByRole('alertdialog', { name: 'Replace configuration?' }).getByRole('button', { name: 'Replace included sections' }).click();
+  await importer.waitFor({ state: 'hidden' });
+  await state(page, 'Disconnected');
+  assert.equal(remote.metrics.channels, before);
+  assert.deepEqual(await page.evaluate(async () => (await window.relay.snapshot()).value.workspace), expectedLayout);
+  assert.equal(await originalTab.getAttribute('aria-selected'), 'true');
+  await paletteItem(page, 'Reconnect all saved sessions');
+  await state(page, 'Connected');
+  await until(() => remote.metrics.channels > before + 1, 'Saved panes were not explicitly reconnected');
+  assert.equal(remote.metrics.executions, executions);
+  console.log('Nested splits, divider dragging, focus navigation, pane zoom, snippets, shortcut conflicts, encrypted backups, tamper rejection and explicit restore reconnect passed');
 }
 
 async function recordProfile(page, port, name, auth, initial = false) {
@@ -357,6 +542,7 @@ try {
   await page.getByRole('button', { name: 'Reconnect session' }).click();
   await state(page, 'Connected');
   await page.keyboard.press('Control+k');
+  await page.getByRole('option', { name: 'Quick connect', exact: true }).click();
   const quick = page.getByRole('dialog', { name: 'Quick connect' });
   await quick.getByLabel('Host', { exact: true }).fill('127.0.0.1');
   await quick.getByLabel('Port', { exact: true }).fill(String(remote.port));
@@ -369,6 +555,7 @@ try {
   await page.getByRole('alertdialog', { name: 'Close this session?' }).getByRole('button', { name: 'Close session' }).click();
   console.log('Host approval/rejection, saved Unicode password, encrypted private key, connection testing, concurrent SSH, remote resize, manual and bounded auto reconnect passed');
 
+  await verifyProductivity(page, application, remote);
   await application.close();
   application = undefined;
   const database = new DatabaseSync(join(directory, 'relay.sqlite'), { readOnly: true });
@@ -389,6 +576,9 @@ try {
   await remote.close();
   remote = await fixture(hostKeys[1].private, originalPort);
   ({ app: application, page } = await launch());
+  await state(page, 'Disconnected');
+  assert.equal(remote.metrics.attempts.length, 0);
+  assert.equal(await page.locator('.pane-tab:not(.pane-inactive) .terminal-pane:not(.pane-inactive)').count(), 3);
   await page.getByRole('button', { name: 'SSH targets', exact: true }).waitFor();
   await page.getByRole('button', { name: /^Password host/ }).dblclick();
   await page.getByRole('alert').getByText(/SSH HOST KEY CHANGED/).waitFor();

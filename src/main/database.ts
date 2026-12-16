@@ -1,10 +1,10 @@
 import { createHash, randomUUID } from 'node:crypto';
 import { DatabaseSync } from 'node:sqlite';
-import type { Folder, HostKey, Profile, ProfileInput, Settings } from '../shared/contracts';
+import type { Folder, HostKey, Profile, ProfileInput, Settings, Snippet, TerminalProfile, Workspace } from '../shared/contracts';
 import { defaults } from '../shared/defaults';
 import type { CredentialService } from './credentials';
 import { RelayError } from './errors';
-import { settings as settingsSchema } from './schema';
+import { settings as settingsSchema, workspace as workspaceSchema } from './schema';
 
 export type PublicKey = { type: string; key: string };
 export function fingerprint(key: string) {
@@ -18,6 +18,10 @@ const migrations = [`
   CREATE TABLE settings (id INTEGER PRIMARY KEY CHECK(id=1), data TEXT NOT NULL) STRICT;
   CREATE TABLE host_keys (host TEXT, port INTEGER, type TEXT NOT NULL, key TEXT NOT NULL,
     PRIMARY KEY (host, port)) STRICT;
+`, `
+  CREATE TABLE snippets (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
+  CREATE TABLE terminal_profiles (id TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
+  CREATE TABLE workspace_state (key TEXT PRIMARY KEY, data TEXT NOT NULL) STRICT;
 `];
 
 type ProfileRow = { id: string; folder_id: string | null; data: string; has_secret: number };
@@ -25,6 +29,7 @@ type KeyRow = { host: string; port: number } & PublicKey;
 
 export class RelayDatabase {
   private db: DatabaseSync;
+  private inTransaction = false;
 
   constructor(path: string, private readonly credentials: CredentialService) {
     this.db = new DatabaseSync(path);
@@ -41,8 +46,10 @@ export class RelayDatabase {
 
   close() { this.db.close(); }
 
-  private transaction<T>(callback: () => T): T {
+  transaction<T>(callback: () => T): T {
+    if (this.inTransaction) return callback();
     this.db.exec('BEGIN IMMEDIATE');
+    this.inTransaction = true;
     try {
       const result = callback();
       this.db.exec('COMMIT');
@@ -50,6 +57,8 @@ export class RelayDatabase {
     } catch (error) {
       this.db.exec('ROLLBACK');
       throw error;
+    } finally {
+      this.inTransaction = false;
     }
   }
 
@@ -99,7 +108,12 @@ export class RelayDatabase {
     return this.profile(newId);
   }
 
-  deleteProfile(id: string) { this.db.prepare('DELETE FROM profiles WHERE id=?').run(id); }
+  deleteProfile(id: string) {
+    this.transaction(() => {
+      this.db.prepare('DELETE FROM profiles WHERE id=?').run(id);
+      this.rehomeSnippets('server', id, { kind: 'global' });
+    });
+  }
   moveProfile(id: string, folderId: string | null) {
     this.requireFolder(folderId);
     this.db.prepare('UPDATE profiles SET folder_id=? WHERE id=?').run(folderId, id);
@@ -140,6 +154,7 @@ export class RelayDatabase {
       if (!row) return;
       this.db.prepare('UPDATE folders SET parent_id=? WHERE parent_id=?').run(row.parent_id, id);
       this.db.prepare('UPDATE profiles SET folder_id=? WHERE folder_id=?').run(row.parent_id, id);
+      this.rehomeSnippets('folder', id, row.parent_id ? { kind: 'folder', id: row.parent_id } : { kind: 'global' });
       this.db.prepare('DELETE FROM folders WHERE id=?').run(id);
     });
   }
@@ -152,6 +167,47 @@ export class RelayDatabase {
     this.db.prepare('INSERT INTO settings (id,data) VALUES (1,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data')
       .run(JSON.stringify(settings));
     return settings;
+  }
+
+  snippets() { return this.records<Snippet>('snippets'); }
+  terminalProfiles() { return this.records<TerminalProfile>('terminal_profiles'); }
+  saveSnippet(snippet: Snippet) {
+    if (snippet.scope.kind === 'folder') this.requireFolder(snippet.scope.id);
+    if (snippet.scope.kind === 'server') this.profile(snippet.scope.id);
+    return this.saveRecord('snippets', snippet);
+  }
+  saveTerminalProfile(profile: TerminalProfile) { return this.saveRecord('terminal_profiles', profile); }
+  deleteSnippet(id: string) { this.db.prepare('DELETE FROM snippets WHERE id=?').run(id); }
+  deleteTerminalProfile(id: string) { this.db.prepare('DELETE FROM terminal_profiles WHERE id=?').run(id); }
+  private records<T>(table: 'snippets' | 'terminal_profiles'): T[] {
+    return (this.db.prepare(`SELECT data FROM ${table} ORDER BY json_extract(data, '$.name') COLLATE NOCASE`).all() as { data: string }[])
+      .map(row => JSON.parse(row.data));
+  }
+  private saveRecord<T extends { id: string }>(table: 'snippets' | 'terminal_profiles', entry: T): T {
+    this.db.prepare(`INSERT INTO ${table} VALUES (?,?) ON CONFLICT(id) DO UPDATE SET data=excluded.data`)
+      .run(entry.id, JSON.stringify(entry));
+    return entry;
+  }
+  private rehomeSnippets(kind: 'folder' | 'server', id: string, scope: Snippet['scope']) {
+    this.db.prepare(`UPDATE snippets SET data=json_set(data,'$.scope',json(?))
+      WHERE json_extract(data,'$.scope.kind')=? AND json_extract(data,'$.scope.id')=?`).run(JSON.stringify(scope), kind, id);
+  }
+
+  getState(key: 'workspace' | 'window') {
+    const row = this.db.prepare('SELECT data FROM workspace_state WHERE key=?').get(key) as { data: string } | undefined;
+    return row ? JSON.parse(row.data) as unknown : null;
+  }
+  setState(key: 'workspace' | 'window', state: unknown) {
+    this.db.prepare('INSERT INTO workspace_state VALUES (?,?) ON CONFLICT(key) DO UPDATE SET data=excluded.data')
+      .run(key, JSON.stringify(state));
+  }
+  workspace(): Workspace | null { return workspaceSchema.safeParse(this.getState('workspace')).data ?? null; }
+  clearForImport(table: 'folders' | 'snippets' | 'terminal_profiles') {
+    this.db.exec(`DELETE FROM ${table}`);
+    if (table === 'folders') {
+      this.db.prepare(`UPDATE snippets SET data=json_set(data,'$.scope',json('{"kind":"global"}'))
+        WHERE json_extract(data,'$.scope.kind')='folder'`).run();
+    }
   }
 
   hostKey(host: string, port: number): PublicKey | undefined {

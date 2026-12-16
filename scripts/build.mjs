@@ -10,9 +10,11 @@ await mkdir('dist/native', { recursive: true });
 await makeIcon('dist/native/relay.ico');
 const windows = process.env.SystemRoot ?? 'C:\\Windows';
 const compiler = join(windows, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
-execFileSync(compiler, [
-  '/nologo', '/target:exe', '/optimize+', '/out:' + resolve('dist/native/relay-askpass.exe'), resolve('src/native/AskPass.cs'),
-], { stdio: 'inherit' });
+for (const [source, executable] of [['AskPass.cs', 'relay-askpass.exe'], ['PtyGuard.cs', 'relay-pty-guard.exe']]) {
+  execFileSync(compiler, [
+    '/nologo', '/target:exe', '/optimize+', '/out:' + resolve('dist/native', executable), resolve('src/native', source),
+  ], { stdio: 'inherit' });
+}
 
 await Promise.all([
   bundle({

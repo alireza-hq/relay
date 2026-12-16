@@ -1,51 +1,47 @@
 # Relay
 
-Relay is a local Windows workspace for OpenSSH connections and interactive terminals. It uses Electron, React, xterm.js, node-pty with ConPTY, and SQLite. Passwords and private-key passphrases are encrypted with Windows DPAPI through Electron safeStorage.
+Relay is a Windows x64 workspace for OpenSSH, PowerShell, Command Prompt, and WSL. Version 1.0.0 adds split panes, command snippets, a command palette, disconnected workspace restoration, and portable encrypted backups.
 
 ## Run on Windows
 
-Use Windows x64 with ConPTY, Windows OpenSSH Client 9.5 or later, and Node.js 22.15 or later for development. PowerShell 7 and WSL are optional. Windows Terminal and an installed Nerd Font can supply appearance settings.
+Run `release\v1.0.0\Relay Setup 1.0.0.exe` or open `release\v1.0.0\win-unpacked\Relay.exe`. The builds are unsigned. The installer preserves the application identity and data directory used by Phase 1.
+
+Use Windows x64 with ConPTY and Windows OpenSSH Client 9.5 or later. PowerShell 7 and WSL are optional. See the [user guide](docs/USER-GUIDE.md), [security model](docs/SECURITY.md), and [changelog](CHANGELOG.md).
+
+## Build from source
+
+Use Node.js 22.15 or later and the Windows x64 .NET Framework compiler, normally available under `%SystemRoot%\Microsoft.NET\Framework64\v4.0.30319`.
 
 ```powershell
-npm ci
-npm run dev
+npm.cmd ci
+npm.cmd run dev
+npm.cmd run package
 ```
 
-After building, `npm start` starts the existing build. To build the Windows installer:
+`npm.cmd start` launches an existing build. Packaging creates the installer, the unpacked executable and resources, and `release\v1.0.0\SHA256SUMS.txt`. Compare the installer hash with `Get-FileHash 'release\v1.0.0\Relay Setup 1.0.0.exe' -Algorithm SHA256`.
+
+## Verify
 
 ```powershell
-npm run package
+npm.cmd run typecheck
+npm.cmd test
+npm.cmd run build
+npm.cmd run test:e2e
+node tests/shutdown.e2e.mjs
+node tests/performance.mjs
 ```
 
-The installer is `release\Relay Setup 0.1.0.exe`. The unpacked build is `release\win-unpacked\Relay.exe`. These local builds are unsigned.
+The Windows integration suite uses a temporary IPv4 loopback SSH fixture and PowerShell 7. When WSL and its tools are installed, the suite also tests an interactive WSL terminal and remote shell. The performance script runs three isolated Windows launches and measures startup to terminal readiness, time to display a marker after 12,000 PowerShell output lines, and the renderer working set. Test data and captures go to `.relay-test`.
 
-## Workspace
+### Release measurements
 
-- Double-click a saved host to connect. Right-click a host or folder for edit, duplicate, move, favorites, and delete actions. Drag hosts or folders onto a folder or the **Saved hosts** header to move them to the top level. Deleting a folder moves its contents one level up.
-- The plus button starts the default local shell. Its dropdown lists detected local shells and WSL distributions. Right-click a terminal tab to rename, duplicate, disconnect, reconnect, or close it. Drag tabs to reorder them.
-- Use **Ctrl+K** for quick connect, **Ctrl+Shift+T** for a local terminal, and **Ctrl+Tab** to cycle through tabs. Terminal shortcuts include **Ctrl+Shift+C** to copy, **Ctrl+Shift+V** to paste, and **Ctrl+Shift+F** to search.
-- In **Settings → Terminal**, choose **Read Windows Terminal settings**, select a detected profile, choose **Import**, and save. The import reads existing configuration and installed font names. Windows Terminal sizes are converted from points to CSS pixels. Background opacity applies within Relay's window.
-- Local PowerShell starts with its normal profile. Relay includes the Nerd Fonts symbols-only font as a fallback for Powerline and prompt glyphs. Remote interactive prompts come from the remote shell.
+These are three-run medians from the same Windows machine, using one PowerShell pane and fresh Relay data directories.
 
-## SSH
-
-Relay authenticates through the Windows OpenSSH Client. For agent authentication, add the key to your Windows OpenSSH agent and select **SSH agent**. To use a key file directly, choose **Private key** and optionally enter its passphrase. **Test connection** checks host verification and SSH authentication without requesting an interactive remote shell.
-
-Relay pins a host key after explicit approval and uses strict OpenSSH verification for each connection. Compare the displayed SHA-256 fingerprint with a trusted source. Relay blocks changed keys. If a change is expected and independently verified, remove the old pin under **Settings → Trusted hosts**, then approve the new fingerprint.
-
-Initial working directories and startup commands use a POSIX-compatible remote shell. They run on a newly opened SSH tab. Manual and automatic reconnection skip startup commands. Bounded automatic reconnection applies to saved profiles after an unexpected loss.
-
-Connection metadata, settings, host pins, and encrypted credentials are stored in the local Relay SQLite database under the user's Electron application-data directory. The authentication helper returns a credential once through a local named pipe after validating the exact OpenSSH prompt. The helper is built from `src/native/AskPass.cs` using the Windows .NET Framework compiler.
-
-## Verification
-
-```powershell
-npm run typecheck
-npm test
-npm run build
-npm run test:e2e
-```
-
-The end-to-end suite launches real Electron windows, exercises local ConPTY shells, and starts an ephemeral SSH server on IPv4 loopback. WSL and its installed terminal tools provide optional interactive remote coverage. Test data and screenshots go under the ignored `.relay-test` directory. The integration suite expects PowerShell 7 on the test machine.
+| Metric | Phase 1 | v1.0.0 |
+| --- | ---: | ---: |
+| Startup to terminal ready | 0.970 s | 1.056 s |
+| Render 12,000 lines and marker | 3.425 s | 4.460 s |
+| Renderer working set at startup | 95.4 MiB | 128.9 MiB |
+| Renderer working set after output | 167.6 MiB | 194.2 MiB |
 
 The bundled [Nerd Fonts v3.4.0 symbols-only font](https://github.com/ryanoasis/nerd-fonts/tree/v3.4.0/patched-fonts/NerdFontsSymbolsOnly) is distributed with its upstream MIT license in `src/renderer/assets`.

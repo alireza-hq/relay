@@ -1,17 +1,20 @@
 import { useState, type FormEvent } from 'react';
-import { Computer, Download, KeyRound, LayoutPanelLeft, Palette, Shield, SlidersHorizontal, Trash2 } from 'lucide-react';
-import type { HostKey, Settings, Shell } from '../shared/contracts';
-import { schemes } from '../shared/defaults';
+import { Archive, Computer, Download, Keyboard, KeyRound, LayoutPanelLeft, Palette, Shield, SlidersHorizontal, Trash2 } from 'lucide-react';
+import { shortcutActions, type HostKey, type Settings, type Shell, type ShortcutAction, type TerminalProfile } from '../shared/contracts';
+import { appearanceOf, defaultShortcuts, schemes } from '../shared/defaults';
+import { shortcutConflicts, shortcutFor, shortcutLabels, validShortcut } from '../shared/shortcuts';
 import { Confirm, IconButton, message, Modal, value } from './ui';
 
-type Page = 'Terminal' | 'Connections' | 'Workspace' | 'Trusted hosts';
+type Page = 'Terminal' | 'Connections' | 'Workspace' | 'Shortcuts' | 'Backups' | 'Trusted hosts';
 const pages = [
   { name: 'Terminal', icon: Palette }, { name: 'Connections', icon: SlidersHorizontal },
-  { name: 'Workspace', icon: LayoutPanelLeft }, { name: 'Trusted hosts', icon: KeyRound },
+  { name: 'Workspace', icon: LayoutPanelLeft }, { name: 'Shortcuts', icon: Keyboard }, { name: 'Backups', icon: Archive },
+  { name: 'Trusted hosts', icon: KeyRound },
 ] as const;
 
-export function SettingsForm({ settings, shells, hostKeys, onClose, save, forget }: {
+export function SettingsForm({ settings, shells, hostKeys, terminalProfiles, onClose, save, forget, refresh, backup }: {
   settings: Settings; shells: Shell[]; hostKeys: HostKey[]; onClose: () => void;
+  terminalProfiles: TerminalProfile[]; refresh: () => Promise<void>; backup: (mode: 'export' | 'import') => void;
   save: (settings: Settings) => Promise<void>; forget: (key: HostKey) => Promise<void>;
 }) {
   const [draft, setDraft] = useState(settings);
@@ -23,15 +26,19 @@ export function SettingsForm({ settings, shells, hostKeys, onClose, save, forget
   const [importId, setImportId] = useState('');
   const [notice, setNotice] = useState('');
   const [forgetKey, setForgetKey] = useState<HostKey>();
+  const [presetId, setPresetId] = useState('');
+  const [presetName, setPresetName] = useState('');
+  const [capture, setCapture] = useState<ShortcutAction>();
+  const conflicts = shortcutConflicts(draft.shortcuts);
   const update = <K extends keyof Settings>(key: K, field: Settings[K]) => setDraft(previous => ({ ...previous, [key]: field }));
   const builtIn = schemes.findIndex(scheme => JSON.stringify(scheme) === JSON.stringify(draft.scheme));
 
-  function numeric(label: string, key: 'fontSize' | 'opacity' | 'scrollback' | 'timeout' | 'keepalive' | 'keepaliveCount' | 'reconnect' | 'sidebarWidth',
+  function numeric(label: string, key: 'fontSize' | 'fontWeight' | 'lineHeight' | 'letterSpacing' | 'opacity' | 'scrollback' | 'timeout' | 'keepalive' | 'keepaliveCount' | 'reconnect' | 'sidebarWidth',
     min: number, max: number, step = 1) {
     return <label>{label}<input type="number" value={Number.isNaN(draft[key]) ? '' : draft[key]} min={min} max={max} step={step} required
       onChange={event => update(key, event.target.valueAsNumber)} /></label>;
   }
-  function toggle(label: string, key: 'copyOnSelect' | 'cursorBlink' | 'confirmClose' | 'sidebarCollapsed') {
+  function toggle(label: string, key: 'copyOnSelect' | 'cursorBlink' | 'confirmClose' | 'sidebarCollapsed' | 'confirmMultiline') {
     return <label className="checkbox"><input type="checkbox" checked={draft[key]} onChange={event => update(key, event.target.checked)} /> {label}</label>;
   }
 
@@ -66,6 +73,13 @@ export function SettingsForm({ settings, shells, hostKeys, onClose, save, forget
                 </label>
                 {numeric('Font size (px)', 'fontSize', 8, 40, 0.1)}
               </div>
+              <details className="settings-presets"><summary>Font weight and spacing</summary>
+                <div className="form-grid">
+                  {numeric('Font weight', 'fontWeight', 100, 900)}
+                  {numeric('Line height', 'lineHeight', 1, 1.6, 0.05)}
+                  {numeric('Letter spacing (px)', 'letterSpacing', -1, 4, 0.1)}
+                </div>
+              </details>
               <label>Color scheme<select value={builtIn < 0 ? 'imported' : builtIn} onChange={event => {
                 const next = schemes[Number(event.target.value)];
                 if (next) update('scheme', next);
@@ -83,6 +97,35 @@ export function SettingsForm({ settings, shells, hostKeys, onClose, save, forget
                 {numeric('Background opacity (%)', 'opacity', 35, 100)}
               </div>
               {toggle('Blinking cursor', 'cursorBlink')}
+              <details className="settings-presets"><summary>Relay terminal profiles</summary>
+                <div className="input-group">
+                  <select aria-label="Saved terminal profile" value={presetId} onChange={event => {
+                    setPresetId(event.target.value);
+                    setPresetName(terminalProfiles.find(profile => profile.id === event.target.value)?.name ?? '');
+                  }}>
+                    <option value="">New profile</option>
+                    {terminalProfiles.map(profile => <option key={profile.id} value={profile.id}>{profile.name}</option>)}
+                  </select>
+                  <button type="button" className="button" disabled={!presetId} onClick={() => {
+                    const selected = terminalProfiles.find(profile => profile.id === presetId);
+                    if (selected) setDraft(previous => ({ ...previous, ...selected.appearance }));
+                  }}>Load profile</button>
+                  <IconButton label="Delete terminal profile" disabled={!presetId} onClick={() => {
+                    void value(window.relay.deleteTerminalProfile(presetId)).then(refresh).then(() => {
+                      setPresetId(''); setPresetName('');
+                    }).catch(problem => setError(message(problem)));
+                  }}><Trash2 size={14} /></IconButton>
+                </div>
+                <div className="input-group">
+                  <label>Terminal profile name<input value={presetName} maxLength={100} onChange={event => setPresetName(event.target.value)} /></label>
+                  <button className="button" type="button" disabled={!presetName.trim()} onClick={() => {
+                    void value(window.relay.saveTerminalProfile({ id: presetId || crypto.randomUUID(), name: presetName,
+                      appearance: appearanceOf(draft) })).then(async profile => {
+                      await refresh(); setPresetId(profile.id);
+                    }).catch(problem => setError(message(problem)));
+                  }}>Save terminal profile</button>
+                </div>
+              </details>
               <div className="settings-heading"><h3>Windows Terminal import</h3></div>
               <p className="muted">Read local Windows Terminal profiles and installed font names.</p>
               <div><button className="button" type="button" disabled={reading} onClick={() => void inspect()}><Computer size={15} />{reading ? 'Reading…' : 'Read Windows Terminal settings'}</button></div>
@@ -123,9 +166,48 @@ export function SettingsForm({ settings, shells, hostKeys, onClose, save, forget
                 {shells.map(shell => <option value={shell.id} key={shell.id}>{shell.label}</option>)}
               </select></label>
               {toggle('Confirm before closing live sessions', 'confirmClose')}
+              {toggle('Confirm execution of multiline snippets', 'confirmMultiline')}
               <div className="settings-heading"><h3>Sidebar</h3></div>
               {numeric('Sidebar width (px)', 'sidebarWidth', 204, 440)}
               {toggle('Collapse the sidebar', 'sidebarCollapsed')}
+            </>}
+            {page === 'Shortcuts' && <>
+              <div className="settings-heading"><h3>Application shortcuts</h3></div>
+              <p className="muted">Select a binding and press the new keys. Escape cancels. Terminal copy, paste, and find retain their shortcuts.</p>
+              <div className="shortcut-options">
+                {shortcutActions.map(action => <div key={action} className="shortcut-row">
+                  <span>{shortcutLabels[action]}</span>
+                  <button type="button" className={'button ' + (conflicts.includes(draft.shortcuts[action]) ? 'danger-text' : '')}
+                    aria-label={'Set shortcut for ' + shortcutLabels[action]} onClick={() => { setCapture(action); setError(''); }}
+                    onBlur={() => setCapture(current => current === action ? undefined : current)} onKeyDown={event => {
+                      if (capture !== action) return;
+                      event.preventDefault();
+                      event.stopPropagation();
+                      if (event.key === 'Escape') { setCapture(undefined); return; }
+                      if (['Control', 'Shift', 'Alt', 'Meta'].includes(event.key)) return;
+                      const binding = shortcutFor(event.nativeEvent);
+                      if (!binding || !validShortcut(binding)) {
+                        setError('Choose an application chord that preserves terminal keys. Try Ctrl+Shift with a letter.');
+                        return;
+                      }
+                      update('shortcuts', { ...draft.shortcuts, [action]: binding });
+                      setCapture(undefined);
+                      setError('');
+                    }}>{capture === action ? 'Press keys…' : draft.shortcuts[action] || 'Unassigned'}</button>
+                  <IconButton label={'Clear shortcut for ' + shortcutLabels[action]} onClick={() => update('shortcuts', {
+                    ...draft.shortcuts, [action]: '',
+                  })}>×</IconButton>
+                </div>)}
+              </div>
+              {conflicts.length > 0 && <p className="danger-text" role="alert">Conflicting shortcuts: {conflicts.join(', ')}</p>}
+              <div><button type="button" className="button" onClick={() => { update('shortcuts', defaultShortcuts); setError(''); }}>Restore defaults</button></div>
+            </>}
+            {page === 'Backups' && <>
+              <div className="settings-heading"><h3>Portable backups</h3></div>
+              <div className="backup-actions">
+                <button type="button" className="button" onClick={() => backup('export')}>Export encrypted backup</button>
+                <button type="button" className="button" onClick={() => backup('import')}>Import encrypted backup</button>
+              </div>
             </>}
             {page === 'Trusted hosts' && <>
               <div className="settings-heading"><h3>Pinned SSH host keys</h3></div>
@@ -141,7 +223,7 @@ export function SettingsForm({ settings, shells, hostKeys, onClose, save, forget
         {error && <p className="form-feedback settings-feedback danger-text" role="alert">{error}</p>}
         <footer className="modal-footer">
           <button type="button" className="button" onClick={onClose}>Cancel</button>
-          <button type="submit" className="button primary-button" disabled={saving}>Save settings</button>
+          <button type="submit" className="button primary-button" disabled={saving || conflicts.length > 0}>Save settings</button>
         </footer>
       </form>
     </Modal>
