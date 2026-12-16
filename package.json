@@ -1,0 +1,70 @@
+{
+  "name": "relay",
+  "productName": "Relay",
+  "version": "0.1.0",
+  "description": "Windows SSH and terminal workspace",
+  "author": "Relay",
+  "private": true,
+  "type": "module",
+  "main": "dist/main/index.cjs",
+  "scripts": {
+    "start": "node scripts/start.mjs",
+    "dev": "npm run build && npm start",
+    "build": "node scripts/build.mjs",
+    "typecheck": "tsc --noEmit",
+    "test": "node --import tsx --test tests/*.test.ts",
+    "test:e2e": "node tests/windows.e2e.mjs",
+    "package": "npm run typecheck && npm run build && electron-builder --win nsis --x64"
+  },
+  "dependencies": {
+    "node-pty": "1.1.0"
+  },
+  "devDependencies": {
+    "@electron/fuses": "1.8.0",
+    "@tailwindcss/vite": "4.1.13",
+    "@types/node": "22.18.6",
+    "@types/react": "19.1.13",
+    "@types/react-dom": "19.1.9",
+    "@vitejs/plugin-react": "4.7.0",
+    "@xterm/addon-fit": "0.10.0",
+    "@xterm/addon-search": "0.15.0",
+    "@xterm/xterm": "5.5.0",
+    "electron": "45.7.0",
+    "electron-builder": "26.0.12",
+    "esbuild": "0.25.10",
+    "jsonc-parser": "3.3.1",
+    "lucide-react": "0.544.0",
+    "playwright": "1.56.1",
+    "react": "19.1.1",
+    "react-dom": "19.1.1",
+    "ssh2": "1.17.0",
+    "tailwindcss": "4.1.13",
+    "tsx": "4.20.5",
+    "typescript": "5.9.2",
+    "vite": "6.4.3",
+    "zod": "4.1.11"
+  },
+  "build": {
+    "appId": "app.relay.desktop",
+    "directories": { "output": "release" },
+    "files": ["dist/main/**", "dist/renderer/**", "package.json"],
+    "extraResources": [
+      { "from": "dist/native", "to": "native" },
+      { "from": "src/renderer/assets/NerdFonts-LICENSE.txt", "to": "licenses/NerdFonts-LICENSE.txt" }
+    ],
+    "asarUnpack": ["node_modules/node-pty/**"],
+    "npmRebuild": false,
+    "win": {
+      "executableName": "Relay",
+      "icon": "dist/native/relay.ico",
+      "signAndEditExecutable": false
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "installerIcon": "dist/native/relay.ico",
+      "uninstallerIcon": "dist/native/relay.ico"
+    },
+    "afterPack": "scripts/afterPack.cjs"
+  }
+}

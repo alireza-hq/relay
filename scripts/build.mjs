@@ -1,0 +1,25 @@
+import { build as bundle } from 'esbuild';
+import { build as vite } from 'vite';
+import { mkdir } from 'node:fs/promises';
+import { execFileSync } from 'node:child_process';
+import { join, resolve } from 'node:path';
+import { makeIcon } from './icon.mjs';
+
+if (process.platform !== 'win32') throw new Error('Relay builds on Windows.');
+await mkdir('dist/native', { recursive: true });
+await makeIcon('dist/native/relay.ico');
+const windows = process.env.SystemRoot ?? 'C:\\Windows';
+const compiler = join(windows, 'Microsoft.NET', 'Framework64', 'v4.0.30319', 'csc.exe');
+execFileSync(compiler, [
+  '/nologo', '/target:exe', '/optimize+', '/out:' + resolve('dist/native/relay-askpass.exe'), resolve('src/native/AskPass.cs'),
+], { stdio: 'inherit' });
+
+await Promise.all([
+  bundle({
+    entryPoints: { index: 'src/main/index.ts', preload: 'src/preload/index.ts' },
+    outdir: 'dist/main', outExtension: { '.js': '.cjs' }, bundle: true,
+    platform: 'node', target: 'node22', format: 'cjs', mainFields: ['module', 'main'],
+    external: ['electron', 'node-pty'],
+  }),
+  vite(),
+]);
