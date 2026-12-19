@@ -23,7 +23,7 @@
     "typecheck": "tsc --noEmit",
     "test": "node --import tsx --test tests/*.test.ts",
     "test:e2e": "node tests/windows.e2e.mjs",
-    "package": "npm run typecheck && npm run build && electron-builder --win nsis --x64 && node scripts/checksums.mjs"
+    "package": "npm run typecheck && npm run build && electron-builder --win nsis --x64 --publish never && node scripts/checksums.mjs"
   },
   "dependencies": {
     "node-pty": "1.1.0",

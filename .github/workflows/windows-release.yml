@@ -3,8 +3,17 @@ name: Draft Windows release
 on:
   push:
     tags: ['v*.*.*']
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing stable release tag to build
+        required: true
+        type: string
 
 permissions: {}
+
+env:
+  RELEASE_TAG: ${{ inputs.tag || github.ref_name }}
 
 jobs:
   build:
@@ -15,6 +24,7 @@ jobs:
     steps:
       - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
         with:
+          ref: refs/tags/${{ env.RELEASE_TAG }}
           persist-credentials: false
       - uses: actions/setup-node@49933ea5288caeca8642d1e84afbd3f7d6820020 # v4.4.0
         with:
@@ -24,7 +34,7 @@ jobs:
         shell: pwsh
         run: |
           $version = (Get-Content package.json -Raw | ConvertFrom-Json).version
-          if ($version -notmatch '^\d+\.\d+\.\d+$' -or $env:GITHUB_REF_NAME -cne "v$version") {
+          if ($version -notmatch '^\d+\.\d+\.\d+$' -or $env:RELEASE_TAG -cne "v$version") {
             throw 'Tag must match the stable package version.'
           }
           if ((Get-Content LICENSE -TotalCount 1) -cne 'MIT License' -or
@@ -33,15 +43,18 @@ jobs:
           }
       - run: npm ci
       - run: npm test
-      - run: npm run package
+      - run: npm run typecheck
+      - run: npm run build
+      - run: npx --no-install electron-builder --win nsis --x64 --publish never
+      - run: node scripts/checksums.mjs
       - name: Stage installer, checksum and release notes
         shell: pwsh
         run: |
-          ./scripts/stage-release.ps1 -Tag $env:GITHUB_REF_NAME
+          ./scripts/stage-release.ps1 -Tag $env:RELEASE_TAG
       - uses: actions/upload-artifact@ea165f8d65b6e75b540449e92b4886f43607fa02 # v4.6.2
         with:
           name: relay-windows-x64
-          path: release/github-ready/${{ github.ref_name }}/
+          path: release/github-ready/${{ env.RELEASE_TAG }}/
           if-no-files-found: error
           compression-level: 0
           retention-days: 7
@@ -62,6 +75,6 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
-          gh release create "$GITHUB_REF_NAME" release-assets/*.exe release-assets/SHA256SUMS.txt \
-            --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Relay $GITHUB_REF_NAME" \
+          gh release create "$RELEASE_TAG" release-assets/*.exe release-assets/SHA256SUMS.txt \
+            --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "Relay $RELEASE_TAG" \
             --notes-file release-assets/release-notes.md
