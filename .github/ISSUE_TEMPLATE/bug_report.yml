@@ -1,0 +1,37 @@
+name: Bug report
+description: Report a reproducible problem with Relay
+body:
+  - type: markdown
+    attributes:
+      value: Report vulnerabilities privately using SECURITY.md. Use fictional hosts and remove keys, credentials, personal information, internal addresses, and local paths from attachments.
+  - type: input
+    id: version
+    attributes:
+      label: Relay version
+      placeholder: v1.2.2
+    validations:
+      required: true
+  - type: input
+    id: environment
+    attributes:
+      label: Windows and connection type
+      placeholder: Windows 11 x64, OpenSSH 9.5, saved SSH profile
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Prefer a local shell or disposable test endpoint.
+    validations:
+      required: true
+  - type: textarea
+    id: behavior
+    attributes:
+      label: Expected and actual behavior
+    validations:
+      required: true
+  - type: textarea
+    id: evidence
+    attributes:
+      label: Scrubbed output or screenshots

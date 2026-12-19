@@ -219,6 +219,12 @@ async function launch(agentPath) {
   return { app, page };
 }
 
+async function closeApplication(app) {
+  const [page] = app.windows();
+  await page?.evaluate(() => window.relay.approveWindowClose()).catch(() => undefined);
+  await app.close();
+}
+
 async function isolatedAgent() {
   const path = '\\\\.\\pipe\\Relay-test-agent-' + randomUUID();
   const key = utils.parseKey(userKey.private, passphrase);
@@ -632,8 +638,10 @@ try {
     await terminalText(page, '/tmp');
     await terminalCommand(page, "printf '\\x52EMOTE-INTERACTIVE\\n'");
     await terminalText(page, 'REMOTE-INTERACTIVE');
-    await terminalCommand(page, "sleep 30; printf '\\x52EMOTE-CTRL-C\\n'");
+    await terminalCommand(page, "printf '\\x52EMOTE-WAITING\\n'; sleep 30");
+    await terminalText(page, 'REMOTE-WAITING');
     await page.keyboard.press('Control+c');
+    await until(async () => (await screen(page).textContent())?.includes('^C'), 'Remote PTY did not echo Ctrl+C');
     await terminalCommand(page, "printf '\\x52EMOTE-AFTER-SIGNAL\\n'");
     await terminalText(page, 'REMOTE-AFTER-SIGNAL');
   }
@@ -641,7 +649,7 @@ try {
   await page.getByRole('button', { name: /^Key host/ }).dblclick();
   await state(page, 'Connected');
   assert.ok(remote.metrics.attempts.includes('publickey'));
-  assert.ok(remote.metrics.channels >= channels + 1);
+  await until(() => remote.metrics.channels >= channels + 1, 'Authenticated SSH session did not open a shell channel');
   await page.getByRole('tab', { name: 'Key host', exact: true }).click({ button: 'right' });
   await openMenu(page, 'Rename tab');
   await page.getByLabel('Tab name').fill('Remote key');
@@ -696,7 +704,7 @@ try {
   console.log('Host approval/rejection, saved Unicode password, encrypted private key, connection testing, concurrent SSH, remote resize, manual and bounded auto reconnect passed');
 
   await verifyProductivity(page, application, remote);
-  await application.close();
+  await closeApplication(application);
   application = undefined;
   const database = new DatabaseSync(join(directory, 'relay.sqlite'), { readOnly: true });
   try {
@@ -859,7 +867,7 @@ try {
   console.log(serialPort ? 'Native Windows COM port enumerated, opened, disconnected, and reopened in a split; no bytes sent.'
     : 'Native Windows COM enumeration, saved serial profile and unavailable-port errors in tabs and splits passed.');
   await page.screenshot({ path: join(directory, 'verified-window.png') });
-  await application.close();
+  await closeApplication(application);
   application = undefined;
   ({ app: application, page } = await launch());
   await state(page, 'Disconnected');
@@ -869,7 +877,7 @@ try {
   console.log('Insertion, root ordering, nesting, drag-hover expansion, folder colors, sort modes, and serial layout persistence passed.');
 } finally {
   try {
-    if (application) await application.close();
+    if (application) await closeApplication(application);
   } finally {
     try { if (equipment) await equipment.close(); if (remote) await remote.close(); }
     finally { if (agent) await agent.close(); }

@@ -4,9 +4,11 @@ import { copyFile, mkdir } from 'node:fs/promises';
 import { execFileSync } from 'node:child_process';
 import { join, resolve } from 'node:path';
 import { exportRelayIcons } from './icon.mjs';
+import { writeThirdPartyNotices } from './licenses.mjs';
 
 if (process.platform !== 'win32') throw new Error('Relay builds on Windows.');
 await mkdir('dist/native', { recursive: true });
+await writeThirdPartyNotices();
 await exportRelayIcons('dist/brand');
 await copyFile('dist/brand/relay.ico', 'dist/native/relay.ico');
 const windows = process.env.SystemRoot ?? 'C:\\Windows';

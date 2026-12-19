@@ -1,7 +1,15 @@
 # Changelog
 
+## 1.2.2 · 2026-12-19
+
+- Initial public GitHub release under the MIT license.
+- Includes public documentation, contribution and security policies, and reproducible Windows build and release workflows.
+- Ships dependency license notices with the installer. Existing Relay profiles, settings and workspace layouts remain compatible.
+- [GitHub release notes](docs/releases/v1.2.2.md)
+
 ## 1.2.1 · 2026-12-16
 
+- [GitHub release notes](docs/releases/v1.2.1.md)
 - Keep terminal highlights consistent through Cisco pagination, scrollback, resizing, and tab or pane changes. Recognize tightly spaced Cisco status and VLAN fields.
 - Add **Clear terminal** for the active pane. Use Ctrl+Shift+L, the terminal context menu, or the command palette. Clearing discards display history locally and keeps the session running.
 

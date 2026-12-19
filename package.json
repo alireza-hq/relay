@@ -1,9 +1,18 @@
 {
   "name": "relay",
   "productName": "Relay",
-  "version": "1.2.1",
-  "description": "Windows SSH and terminal workspace",
-  "author": "Relay",
+  "version": "1.2.2",
+  "description": "A modern Windows SSH, serial console, and terminal management client for developers and sysadmins.",
+  "author": "alireza-hq",
+  "license": "MIT",
+  "homepage": "https://github.com/alireza-hq/relay",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/alireza-hq/relay.git"
+  },
+  "bugs": {
+    "url": "https://github.com/alireza-hq/relay/issues"
+  },
   "private": true,
   "type": "module",
   "main": "dist/main/index.cjs",
@@ -60,7 +69,7 @@
   "build": {
     "appId": "app.relay.desktop",
     "directories": {
-      "output": "release/v1.2.1"
+      "output": "release/v1.2.2"
     },
     "files": [
       "dist/main/**",
@@ -68,6 +77,14 @@
       "package.json"
     ],
     "extraResources": [
+      {
+        "from": "LICENSE",
+        "to": "licenses/Relay-LICENSE.txt"
+      },
+      {
+        "from": "dist/THIRD-PARTY-NOTICES.txt",
+        "to": "licenses/THIRD-PARTY-NOTICES.txt"
+      },
       {
         "from": "dist/native",
         "to": "native"
